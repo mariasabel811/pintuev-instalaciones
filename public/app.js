@@ -1,0 +1,392 @@
+import { calcular, pesos, fechaCO, resumen } from './calc.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hoy = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const digitos = v => Number(String(v ?? '').replace(/\D/g, '')) || 0;
+const fmtInput = v => { const n = digitos(v); return n ? n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''; };
+const PUEDE = { registrar: ['registra', 'ingeniero', 'admin'], facturar: ['factura', 'registra', 'admin'] };
+
+const S = {
+  token: localStorage.getItem('tok'),
+  usuario: JSON.parse(localStorage.getItem('usr') || 'null'),
+  vista: 'tablero', datos: null, abierto: null, editando: null,
+  filtro: { modo: 'todo', desde: '', hasta: '' },
+};
+const puede = a => S.usuario && PUEDE[a].includes(S.usuario.rol);
+
+function toast(msg, ms = 4500) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), ms);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: `Bearer ${S.token}` } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && S.token) { salir(); throw new Error(d.error || 'Sesión vencida'); }
+  if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+
+function salir() { localStorage.removeItem('tok'); localStorage.removeItem('usr'); S.token = null; S.usuario = null; render(); }
+
+async function cargar() {
+  try { S.datos = await api('/api/datos'); render(); }
+  catch (e) { toast(e.message); }
+}
+
+/* ---------- FILTRO Y CUENTAS ---------- */
+function rango() {
+  const f = S.filtro, d = new Date(), y = d.getFullYear(), m = d.getMonth();
+  const iso = x => { x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
+  if (f.modo === 'mes') return [iso(new Date(y, m, 1)), iso(new Date(y, m + 1, 0))];
+  if (f.modo === 'mespasado') return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
+  if (f.modo === 'semana') { const l = new Date(d); l.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return [iso(l), hoy()]; }
+  if (f.modo === 'rango') return [f.desde || '0000-01-01', f.hasta || '9999-12-31'];
+  return ['0000-01-01', '9999-12-31'];
+}
+function enRango(fecha) { const [a, b] = rango(); return fecha >= a && fecha <= b; }
+
+function cuentas() {
+  const tr = S.datos.trabajos.filter(t => enRango(t.fecha));
+  const cu = S.datos.cuadres.filter(c => enRango(c.fecha));
+  const sum = (arr, k) => arr.reduce((s, x) => s + Number(x[k] || 0), 0);
+  const danielDebe = sum(tr, 'daniel_debe'), pintuleyDebe = sum(tr, 'pintuley_debe');
+  const pagoDaniel = sum(cu.filter(c => c.quien_paga === 'Daniel'), 'monto');
+  const pagoPintuley = sum(cu.filter(c => c.quien_paga === 'Pintuley'), 'monto');
+  return {
+    tr, cu, total: sum(tr, 'valor_total'), utilidad: sum(tr, 'utilidad'), parte: sum(tr, 'parte_daniel'),
+    danielDebe, pintuleyDebe, pagoDaniel, pagoPintuley,
+    neto: danielDebe - pintuleyDebe - pagoDaniel + pagoPintuley,
+    porDefinir: tr.filter(t => t.deuda_tipo === 'por_definir'),
+    pendFact: tr.filter(t => t.estado !== 'facturado').length,
+  };
+}
+
+/* ---------- VISTAS ---------- */
+function vLogin() {
+  return `<div class="login"><form class="box" id="flogin">
+    <img src="/icon.svg" alt="">
+    <h1>Instalaciones EV</h1><div class="mut">Pintuley · registro de mano de obra</div>
+    <label style="margin-top:22px">Celular<input id="cel" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="300 000 0000" value="${esc(localStorage.getItem('cel') || '')}" required></label>
+    <label>Clave (6 números)<input class="pin" id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" pattern="[0-9]{6}" required></label>
+    <div class="err" id="lerr"></div>
+    <button class="pri" style="width:100%">Entrar</button></form></div>`;
+}
+
+function nav() {
+  const b = (v, i, t, cls = '') => `<button class="${cls}" data-vista="${v}" ${S.vista === v ? 'aria-current="page"' : ''}><span class="i">${i}</span>${t}</button>`;
+  return `<nav class="tabs">${b('tablero', '▦', 'Tablero')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}</nav>`;
+}
+
+function header() {
+  return `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Pintu EV</div>
+    <div class="me">${esc(S.usuario.nombre)} · <button class="sm ghost" data-acc="menu">Cuenta</button></div></header>`;
+}
+
+function filtroHtml() {
+  const f = S.filtro;
+  const c = (m, t) => `<button class="chip" data-filtro="${m}" aria-pressed="${f.modo === m}">${t}</button>`;
+  return `<div class="filtro">${c('todo', 'Todo')}${c('semana', 'Esta semana')}${c('mes', 'Este mes')}${c('mespasado', 'Mes pasado')}${c('rango', 'Fechas…')}</div>
+  ${f.modo === 'rango' ? `<div class="grid2"><label>Desde<input type="date" id="fdesde" value="${f.desde}"></label><label>Hasta<input type="date" id="fhasta" value="${f.hasta}"></label></div>` : ''}`;
+}
+
+function vTablero() {
+  if (!S.datos) return `<div class="wrap"><div class="empty">Cargando…</div></div>`;
+  const k = cuentas();
+  const quien = k.neto > 0 ? 'Daniel le debe a Pintuley' : k.neto < 0 ? 'Pintuley le debe a Daniel' : 'Están a paz y salvo';
+  return `
+  <section class="hero">
+    <div class="lab">Saldo neto con Daniel${S.filtro.modo === 'todo' ? '' : ' (periodo filtrado)'}</div>
+    <div class="big num ${k.neto < 0 ? 'neg' : ''}">${pesos(Math.abs(k.neto))}</div>
+    <div class="dir">${quien}</div>
+    <div class="sub">Daniel debe por trabajos ${pesos(k.danielDebe)} · Pintuley debe por trabajos ${pesos(k.pintuleyDebe)}
+    ${k.pagoDaniel || k.pagoPintuley ? `<br>Cuadres: Daniel pagó ${pesos(k.pagoDaniel)} · Pintuley pagó ${pesos(k.pagoPintuley)}` : ''}</div>
+  </section>
+  <div class="wrap">
+    ${k.porDefinir.length ? `<div class="alert">⚠ ${k.porDefinir.length} trabajo(s) con deuda por definir: no suman al saldo hasta que David diga cómo queda.</div>` : ''}
+    <div class="kpis">
+      <div class="kpi"><div class="k">Total cobrado</div><div class="v num">${pesos(k.total)}</div></div>
+      <div class="kpi"><div class="k">Utilidad Pintuley</div><div class="v num">${pesos(k.utilidad)}</div></div>
+      <div class="kpi"><div class="k">Parte de Daniel</div><div class="v num">${pesos(k.parte)}</div></div>
+    </div>
+    ${filtroHtml()}
+    <h2>Trabajos <span class="mut small">(${k.tr.length} · ${k.pendFact} sin facturar)</span></h2>
+    ${k.tr.length ? k.tr.map(cardTrabajo).join('') : `<div class="empty">No hay trabajos en estas fechas.</div>`}
+  </div>`;
+}
+
+function deudaTxt(t) {
+  if (t.deuda_tipo === 'por_definir') return '<span class="tag w">Deuda por definir</span>';
+  const p = [];
+  if (t.daniel_debe) p.push(`<span class="tag v">Daniel debe ${pesos(t.daniel_debe)}</span>`);
+  if (t.pintuley_debe) p.push(`<span class="tag b">Pintuley debe ${pesos(t.pintuley_debe)}</span>`);
+  return p.join('') || '<span class="tag m">Sin deuda</span>';
+}
+
+function cardTrabajo(t) {
+  const ab = S.abierto === t.id;
+  const hist = S.datos.historial.filter(h => h.tabla === 'trabajos' && h.registro_id === t.id);
+  return `<article class="card job" data-abrir="${t.id}">
+    <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
+    <div class="l2">${fechaCO(t.fecha)} · ${esc(t.ubicacion)}</div>
+    <div class="l3">${t.estado === 'facturado' ? '<span class="tag v">Facturado</span>' : '<span class="tag w">Pendiente de facturar</span>'}
+      ${deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>` : ''}</div>
+    ${ab ? `<div class="det" data-stop>
+      <table>
+        <tr><td>Trabajo</td><td>${esc(t.trabajo)}</td></tr>
+        <tr><td>Valor total</td><td class="num">${pesos(t.valor_total)}</td></tr>
+        <tr><td>Utilidad Pintuley (${t.pct_utilidad}%)</td><td class="num">${pesos(t.utilidad)}</td></tr>
+        <tr><td>Parte de Daniel</td><td class="num">${pesos(t.parte_daniel)}</td></tr>
+        <tr><td>Pagos</td><td>${(t.pagos || []).map(p => `${esc(p.a)} ${pesos(p.monto)}`).join('<br>') || '—'}</td></tr>
+        <tr><td>Saldo del cliente</td><td class="num">${pesos(t.saldo_cliente)}</td></tr>
+        ${t.deuda_nota ? `<tr><td>Nota de deuda</td><td>${esc(t.deuda_nota)}</td></tr>` : ''}
+        ${t.notas ? `<tr><td>Notas</td><td>${esc(t.notas)}</td></tr>` : ''}
+        <tr><td>Registró</td><td>${esc(t.creado_por)}${t.actualizado_por ? ` · último cambio: ${esc(t.actualizado_por)}` : ''}</td></tr>
+      </table>
+      <pre>${esc(resumen(t))}</pre>
+      <div class="acts">
+        <button class="sm" data-acc="copiar" data-id="${t.id}">Copiar resumen</button>
+        <button class="sm" data-acc="wa" data-id="${t.id}">WhatsApp</button>
+        ${puede('facturar') ? `<button class="sm ${t.estado === 'facturado' ? 'ghost' : 'pri'}" data-acc="facturar" data-id="${t.id}">${t.estado === 'facturado' ? 'Quitar facturado' : 'Marcar facturado'}</button>` : ''}
+        ${puede('registrar') ? `<button class="sm ghost" data-acc="editar" data-id="${t.id}">Corregir</button><button class="sm dan" data-acc="borrar" data-id="${t.id}">Borrar</button>` : ''}
+      </div>
+      ${hist.length ? `<h3 style="margin-top:14px;font-size:15px">Cambios</h3>${listaHist(hist)}` : ''}
+    </div>` : ''}
+  </article>`;
+}
+
+function listaHist(hs) {
+  const f = s => new Date(s).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+  const nombre = h => {
+    if (h.tabla !== 'trabajos') return '';
+    const t = S.datos.trabajos.find(x => x.id === h.registro_id);
+    return t ? ` · ${esc(t.cliente)}` : ` · trabajo #${h.registro_id}`;
+  };
+  return `<ul class="log">${hs.map(h => `<li><div class="t">${f(h.fecha)}</div><b>${esc(h.usuario)}</b> ${esc(h.accion)}${nombre(h)}
+    ${h.motivo ? `<div class="mut">Motivo: ${esc(h.motivo)}</div>` : ''}
+    ${(h.cambios || []).length ? `<ul>${h.cambios.map(c => `<li>${esc(c.campo)}: ${c.antes ? `${esc(c.antes)} → ` : ''}<b>${esc(c.despues)}</b></li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`;
+}
+
+function vHistorial() {
+  if (!S.datos) return '';
+  return `<div class="wrap"><h2>Cambios recientes</h2>${S.datos.historial.length ? listaHist(S.datos.historial) : '<div class="empty">Sin cambios todavía.</div>'}</div>`;
+}
+
+function vCuadres() {
+  if (!S.datos) return '';
+  const k = cuentas();
+  return `<div class="wrap">
+    <h2>Pagos entre Daniel y Pintuley</h2>
+    <p class="mut small">Cuando Daniel entrega la utilidad, o Pintuley le paga a Daniel su parte, regístralo aquí y el saldo neto baja.</p>
+    ${puede('registrar') ? `<form class="card" id="fcuadre">
+      <div class="grid2"><label>Fecha<input type="date" name="fecha" value="${hoy()}" required></label>
+      <label>¿Quién pagó?<select name="quien_paga"><option value="Daniel">Daniel → Pintuley</option><option value="Pintuley">Pintuley → Daniel</option></select></label></div>
+      <label>Monto<input name="monto" inputmode="numeric" data-dinero placeholder="$" required></label>
+      <label>Nota<input name="nota" placeholder="Ej: transferencia Bancolombia"></label>
+      <div class="err" id="cerr"></div><button class="pri" style="width:100%">Registrar pago</button></form>` : ''}
+    ${filtroHtml()}
+    ${k.cu.length ? k.cu.map(c => `<div class="card"><div class="l1 row" style="justify-content:space-between"><b>${c.quien_paga === 'Daniel' ? 'Daniel → Pintuley' : 'Pintuley → Daniel'}</b><b class="num">${pesos(c.monto)}</b></div>
+      <div class="mut small">${fechaCO(c.fecha)} · registró ${esc(c.creado_por)}${c.nota ? ` · ${esc(c.nota)}` : ''}</div>
+      ${puede('registrar') ? `<div class="acts"><button class="sm dan" data-acc="borrarcuadre" data-id="${c.id}">Borrar</button></div>` : ''}</div>`).join('')
+      : '<div class="empty">No hay pagos entre cuentas en estas fechas.</div>'}
+  </div>`;
+}
+
+function vForm() {
+  const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
+  const pagos = (t.pagos?.length ? t.pagos : [{ monto: '', a: 'Daniel' }]);
+  const opt = (v, sel) => `<option ${v === sel ? 'selected' : ''}>${v}</option>`;
+  return `<div class="wrap"><h2>${S.editando ? `Corregir: ${esc(t.cliente)}` : 'Registrar instalación'}</h2>
+  <form id="ftrabajo">
+    <label>Cliente<input name="cliente" value="${esc(t.cliente)}" required autocomplete="off"></label>
+    <label>Barrio y ciudad<input name="ubicacion" value="${esc(t.ubicacion)}" placeholder="Ej: Los Colores, Medellín" required></label>
+    <label>Fecha<input type="date" name="fecha" value="${t.fecha}" required></label>
+    <label>Trabajo hecho<textarea name="trabajo" required>${esc(t.trabajo)}</textarea></label>
+    <label>Valor total cobrado<input name="valor_total" inputmode="numeric" data-dinero value="${fmtInput(t.valor_total)}" placeholder="$" required></label>
+    <div class="mut small" style="margin-bottom:6px">Pagos recibidos (a quién entró cada uno)</div>
+    <div id="pagos">${pagos.map((p, i) => `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto value="${fmtInput(p.monto)}" placeholder="Monto">
+      <select data-pa>${opt('Daniel', p.a)}${opt('Pintuley', p.a)}${opt('David', p.a)}</select>
+      <button type="button" class="ghost" data-acc="quitarpago" data-i="${i}" aria-label="Quitar pago">✕</button></div>`).join('')}</div>
+    <button type="button" class="sm ghost" data-acc="agregarpago">+ Otro pago</button>
+    <label style="margin-top:12px">Saldo pendiente del cliente<input name="saldo_cliente" inputmode="numeric" data-dinero value="${fmtInput(t.saldo_cliente)}" placeholder="$0"></label>
+    <div id="calc"></div>
+    <div id="manual" hidden>
+      <div class="alert">Este trabajo tiene saldo pendiente o pagos repartidos. Pregúntale a David cómo queda la deuda y escríbelo aquí. Si aún no se sabe, déjalo vacío y queda "por definir".</div>
+      <div class="grid2"><label>Daniel debe a Pintuley<input name="m_daniel" inputmode="numeric" data-dinero value="${t.deuda_tipo === 'manual' ? fmtInput(t.daniel_debe) : ''}"></label>
+      <label>Pintuley debe a Daniel<input name="m_pintuley" inputmode="numeric" data-dinero value="${t.deuda_tipo === 'manual' ? fmtInput(t.pintuley_debe) : ''}"></label></div>
+      <label>Qué dijo David<input name="deuda_nota" value="${esc(t.deuda_nota)}"></label>
+    </div>
+    <label>Notas (opcional)<textarea name="notas">${esc(t.notas)}</textarea></label>
+    ${S.editando ? `<label>Motivo de la corrección<input name="motivo" placeholder="Ej: el valor era otro"></label>` : ''}
+    <div class="err" id="ferr"></div>
+    <div class="row"><button type="button" class="ghost" data-acc="cancelar">Cancelar</button><button class="pri">${S.editando ? 'Guardar corrección' : 'Guardar trabajo'}</button></div>
+  </form></div>`;
+}
+
+function leerForm() {
+  const f = $('#ftrabajo'), v = n => f.elements[n]?.value ?? '';
+  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value }))
+    .filter(p => p.monto > 0);
+  const md = v('m_daniel'), mp = v('m_pintuley');
+  return {
+    fecha: v('fecha'), cliente: v('cliente'), ubicacion: v('ubicacion'), trabajo: v('trabajo'),
+    valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')),
+    deuda_manual: (md || mp) ? { daniel_debe: digitos(md), pintuley_debe: digitos(mp) } : null,
+    deuda_nota: v('deuda_nota'), notas: v('notas'), motivo: v('motivo'),
+  };
+}
+
+function actualizarCalc() {
+  const f = $('#ftrabajo'); if (!f) return;
+  const d = leerForm(), c = calcular(d);
+  const manual = !!d.pagos.length && c.deuda_tipo !== 'auto' || d.saldo_cliente > 0;
+  $('#manual').hidden = !manual;
+  if (!c.valor_total) { $('#calc').innerHTML = ''; return; }
+  let deuda = c.deuda_tipo === 'por_definir' ? '<span style="color:var(--warn)">Por definir con David</span>'
+    : [c.daniel_debe ? `Daniel debe ${pesos(c.daniel_debe)}` : '', c.pintuley_debe ? `Pintuley debe ${pesos(c.pintuley_debe)}` : ''].filter(Boolean).join(' / ') || 'Ninguna';
+  $('#calc').innerHTML = `<div class="calc">
+    <div><span>Utilidad Pintuley (${c.pct_utilidad}%)</span><b class="num">${pesos(c.utilidad)}</b></div>
+    <div><span>Parte de Daniel</span><b class="num">${pesos(c.parte_daniel)}</b></div>
+    <div><span>Deuda</span><b>${deuda}</b></div>
+    ${c.errores.length && d.pagos.length ? `<div style="color:var(--bad);font-size:13px;display:block">${esc(c.errores.join(' '))}</div>` : ''}</div>`;
+}
+
+function render() {
+  const app = $('#app');
+  if (!S.token) { app.innerHTML = vLogin(); return; }
+  const v = { tablero: vTablero, nuevo: vForm, cuadres: vCuadres, historial: vHistorial }[S.vista] || vTablero;
+  app.innerHTML = header() + v() + nav();
+  if (S.vista === 'nuevo') actualizarCalc();
+}
+
+/* ---------- EVENTOS ---------- */
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-vista],[data-filtro],[data-acc],[data-abrir]');
+  if (!el) return;
+  if (el.dataset.vista) {
+    if (el.dataset.vista === 'nuevo') S.editando = null;
+    S.vista = el.dataset.vista; render(); window.scrollTo(0, 0); return;
+  }
+  if (el.dataset.filtro) { S.filtro.modo = el.dataset.filtro; render(); return; }
+  if (el.dataset.abrir) {
+    if (e.target.closest('[data-stop]')) return;
+    const id = Number(el.dataset.abrir); S.abierto = S.abierto === id ? null : id; render(); return;
+  }
+  const acc = el.dataset.acc, id = Number(el.dataset.id);
+  const t = S.datos?.trabajos.find(x => x.id === id);
+  try {
+    if (acc === 'menu') return menuCuenta();
+    if (acc === 'copiar') { await navigator.clipboard.writeText(resumen(t)); toast('Resumen copiado. Pégalo a Juan.'); }
+    if (acc === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(resumen(t))}`, '_blank');
+    if (acc === 'facturar') {
+      el.disabled = true;
+      await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body: { estado: t.estado === 'facturado' ? 'pendiente' : 'facturado' } });
+      toast(t.estado === 'facturado' ? 'Quedó pendiente de facturar.' : 'Marcado como facturado.'); await cargar();
+    }
+    if (acc === 'editar') { S.editando = structuredClone(t); S.vista = 'nuevo'; render(); window.scrollTo(0, 0); }
+    if (acc === 'borrar') {
+      const motivo = prompt(`¿Borrar el trabajo de ${t.cliente} (${pesos(t.valor_total)})? Escribe el motivo:`);
+      if (motivo === null) return;
+      await api(`/api/trabajos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
+      S.abierto = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
+    }
+    if (acc === 'borrarcuadre') {
+      const motivo = prompt('¿Borrar este pago entre cuentas? Escribe el motivo:');
+      if (motivo === null) return;
+      await api(`/api/cuadres?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
+      await cargar(); toast(`Pago borrado. ${saldoTxt()}`, 7000);
+    }
+    if (acc === 'cancelar') { S.editando = null; S.vista = 'tablero'; render(); }
+    if (acc === 'agregarpago') {
+      $('#pagos').insertAdjacentHTML('beforeend', `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto placeholder="Monto">
+        <select data-pa><option>Daniel</option><option>Pintuley</option><option>David</option></select>
+        <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button></div>`);
+      actualizarCalc();
+    }
+    if (acc === 'quitarpago') { el.closest('.pago').remove(); actualizarCalc(); }
+  } catch (err) { toast(err.message); el.disabled = false; }
+});
+
+function saldoTxt() {
+  const all = { ...S.filtro }; S.filtro = { modo: 'todo' };
+  const n = cuentas().neto; S.filtro = all;
+  return n > 0 ? `Saldo: Daniel debe a Pintuley ${pesos(n)}.` : n < 0 ? `Saldo: Pintuley debe a Daniel ${pesos(-n)}.` : 'Saldo: a paz y salvo.';
+}
+
+async function menuCuenta() {
+  const op = prompt('Escribe 1 para cambiar tu clave, 2 para salir:');
+  if (op === '2') return salir();
+  if (op !== '1') return;
+  const actual = prompt('Clave actual:'); if (actual === null) return;
+  const nueva = prompt('Clave nueva (6 números):'); if (nueva === null) return;
+  try { await api('/api/clave', { method: 'POST', body: { actual, nueva } }); toast('Clave cambiada.'); }
+  catch (e) { toast(e.message); }
+}
+
+document.addEventListener('input', e => {
+  if (e.target.matches('[data-dinero]')) {
+    const el = e.target, pos = el.value.length - el.selectionStart;
+    el.value = fmtInput(el.value);
+    const p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p);
+  }
+  if (e.target.closest('#ftrabajo')) actualizarCalc();
+  if (e.target.id === 'fdesde') { S.filtro.desde = e.target.value; render(); }
+  if (e.target.id === 'fhasta') { S.filtro.hasta = e.target.value; render(); }
+});
+document.addEventListener('change', e => { if (e.target.closest('#ftrabajo')) actualizarCalc(); });
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button:not([type=button])');
+  if (f.id === 'flogin') {
+    const err = $('#lerr'), cel = $('#cel').value.replace(/\D/g, '');
+    try {
+      btn.disabled = true;
+      const r = await api('/api/login', { method: 'POST', body: { celular: cel, pin: $('#pin').value } });
+      localStorage.setItem('cel', cel);
+      S.token = r.token; S.usuario = r.usuario;
+      localStorage.setItem('tok', r.token); localStorage.setItem('usr', JSON.stringify(r.usuario));
+      S.vista = 'tablero'; render(); cargar();
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'ftrabajo') {
+    const d = leerForm(), err = $('#ferr');
+    if (!d.pagos.length && !d.saldo_cliente) { err.textContent = 'Agrega al menos un pago o el saldo pendiente.'; return; }
+    try {
+      btn.disabled = true; err.textContent = '';
+      if (S.editando) {
+        const r = await api(`/api/trabajos?id=${S.editando.id}`, { method: 'PUT', body: d });
+        await cargar();
+        const cambios = r.cambios.map(c => `${c.campo}: ${c.antes} → ${c.despues}`).join('; ');
+        toast(r.cambios.length ? `Corregido por ${S.usuario.nombre}. ${cambios}. ${saldoTxt()}` : 'No hubo cambios.', 9000);
+        S.abierto = S.editando.id;
+      } else {
+        const r = await api('/api/trabajos', { method: 'POST', body: d });
+        await cargar(); S.abierto = r.trabajo.id;
+        toast(`Trabajo guardado. ${saldoTxt()}`, 7000);
+      }
+      S.editando = null; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'fcuadre') {
+    const err = $('#cerr');
+    try {
+      btn.disabled = true;
+      await api('/api/cuadres', { method: 'POST', body: { fecha: f.fecha.value, quien_paga: f.quien_paga.value, monto: digitos(f.monto.value), nota: f.nota.value } });
+      await cargar(); toast(`Pago registrado. ${saldoTxt()}`, 7000);
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+});
+
+// Refresca cada 30 s para que todos vean lo mismo.
+setInterval(() => { if (S.token && document.visibilityState === 'visible' && S.vista !== 'nuevo') cargar(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (S.token && document.visibilityState === 'visible') cargar(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+render();
+if (S.token) cargar();

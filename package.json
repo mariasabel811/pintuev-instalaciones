@@ -1,0 +1,8 @@
+{
+  "name": "pintuev-instalaciones",
+  "private": true,
+  "type": "module",
+  "description": "Registro diario de instalaciones de cargadores EV de Pintuley",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=20" }
+}

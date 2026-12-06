@@ -1,0 +1,27 @@
+# Instalaciones EV · Pintuley
+
+App web para el celular donde David registra las instalaciones de Daniel, Juan marca lo facturado y todos ven el saldo neto con Daniel.
+
+- Reglas: utilidad 10% desde $3.000.000, 15% por debajo. Si el pago entró a Daniel, Daniel debe la utilidad; si entró a Pintuley o David, Pintuley debe la parte de Daniel. Con saldo pendiente o pagos repartidos, la deuda queda "por definir" hasta que se escriba lo que dijo David.
+- Cada corrección o borrado queda en el historial con quién lo hizo y qué cambió.
+- Cuadres: pagos entre Daniel y Pintuley que bajan el saldo.
+
+## Puesta en marcha
+
+1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
+2. **Vercel**: Add New → Project → importa este repositorio. En Environment Variables agrega:
+   - `SUPABASE_URL` (Supabase → Project Settings → API → Project URL)
+   - `SUPABASE_SERVICE_ROLE_KEY` (misma pantalla, la clave `service_role`, nunca la pongas en el código)
+3. Deploy. En el celular abre el enlace y en el menú del navegador elige "Agregar a pantalla de inicio".
+
+Cada persona entra con su número de celular y una clave de 6 números, y puede cambiar la clave desde "Cuenta".
+
+## Permisos
+| Persona | Rol | Puede |
+|---|---|---|
+| David | registra | registrar, corregir, borrar, cuadres, marcar facturado |
+| Daniel | ingeniero | registrar, corregir, borrar, cuadres |
+| Juan | factura | ver y marcar facturado |
+| Pintuley | admin | todo |
+
+Pruebas de las reglas: `npm test`.

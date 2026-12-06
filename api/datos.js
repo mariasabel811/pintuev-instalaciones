@@ -1,0 +1,12 @@
+// Todo lo que el tablero necesita en una sola llamada.
+import { sb } from '../lib/db.js';
+import { conSesion, responder } from '../lib/auth.js';
+
+export default conSesion(async (req, res, u) => {
+  const [trabajos, cuadres, historial] = await Promise.all([
+    sb('trabajos?borrado=eq.false&order=fecha.desc,id.desc'),
+    sb('cuadres?borrado=eq.false&order=fecha.desc,id.desc'),
+    sb('historial?order=fecha.desc&limit=200'),
+  ]);
+  responder(res, 200, { usuario: u, trabajos, cuadres, historial });
+});
