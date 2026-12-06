@@ -5,12 +5,13 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const hoy = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const digitos = v => Number(String(v ?? '').replace(/\D/g, '')) || 0;
 const fmtInput = v => { const n = digitos(v); return n ? n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''; };
-const PUEDE = { registrar: ['registra', 'ingeniero', 'admin'], facturar: ['factura', 'registra', 'admin'] };
+const PUEDE = { registrar: ['registra', 'ingeniero', 'admin'], facturar: ['factura', 'registra', 'admin'], usuarios: ['admin'] };
+const ROLES = { registra: 'Registra trabajos', ingeniero: 'Ingeniero (registra y corrige)', factura: 'Solo ve y marca facturado', admin: 'Administrador (todo, y maneja usuarios)' };
 
 const S = {
   token: localStorage.getItem('tok'),
   usuario: JSON.parse(localStorage.getItem('usr') || 'null'),
-  vista: 'tablero', datos: null, abierto: null, editando: null,
+  vista: 'tablero', datos: null, usuarios: null, editUsuario: null, abierto: null, editando: null,
   filtro: { modo: 'todo', desde: '', hasta: '' },
 };
 const puede = a => S.usuario && PUEDE[a].includes(S.usuario.rol);
@@ -80,7 +81,7 @@ function vLogin() {
 
 function nav() {
   const b = (v, i, t, cls = '') => `<button class="${cls}" data-vista="${v}" ${S.vista === v ? 'aria-current="page"' : ''}><span class="i">${i}</span>${t}</button>`;
-  return `<nav class="tabs">${b('tablero', '▦', 'Tablero')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}</nav>`;
+  return `<nav class="tabs" style="grid-template-columns:repeat(${3 + puede('registrar') + puede('usuarios')},1fr)">${b('tablero', '▦', 'Tablero')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}${puede('usuarios') ? b('usuarios', '☺', 'Usuarios') : ''}</nav>`;
 }
 
 function header() {
@@ -197,6 +198,34 @@ function vCuadres() {
   </div>`;
 }
 
+function vUsuarios() {
+  if (!S.usuarios) { cargarUsuarios(); return `<div class="wrap"><div class="empty">Cargando…</div></div>`; }
+  const e = S.editUsuario;
+  const opt = Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${e?.rol === k ? 'selected' : ''}>${t}</option>`).join('');
+  return `<div class="wrap">
+    <h2>${e ? `Editar a ${esc(e.nombre)}` : 'Nuevo usuario'}</h2>
+    <form class="card" id="fusuario">
+      <label>Nombre<input name="nombre" value="${esc(e?.nombre)}" ${e ? 'readonly' : ''} required autocomplete="off"></label>
+      <label>Celular<input name="celular" type="tel" inputmode="numeric" maxlength="10" value="${esc(e?.celular)}" required></label>
+      <label>${e ? 'Clave nueva (déjala vacía para no cambiarla)' : 'Clave (6 números)'}<input name="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" ${e ? '' : 'required'} autocomplete="off"></label>
+      <label>Qué puede hacer<select name="rol">${opt}</select></label>
+      ${e ? `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" name="activo" ${e.activo ? 'checked' : ''} style="width:24px;min-height:24px"> Activo (puede entrar)</label>` : ''}
+      <div class="err" id="uerr"></div>
+      <div class="row">${e ? '<button type="button" class="ghost" data-acc="cancelarusuario">Cancelar</button>' : ''}<button class="pri">${e ? 'Guardar cambios' : 'Crear usuario'}</button></div>
+    </form>
+    <h2>Usuarios</h2>
+    ${S.usuarios.map(x => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b>${esc(x.nombre)}</b>
+      ${x.activo ? '<span class="tag v">Activo</span>' : '<span class="tag m">Desactivado</span>'}</div>
+      <div class="mut small">${esc(x.celular)} · ${esc(ROLES[x.rol] || x.rol)}</div>
+      <div class="acts"><button class="sm ghost" data-acc="editarusuario" data-nombre="${esc(x.nombre)}">Editar</button></div></div>`).join('')}
+  </div>`;
+}
+
+async function cargarUsuarios() {
+  try { S.usuarios = (await api('/api/usuarios')).usuarios; if (S.vista === 'usuarios') render(); }
+  catch (e) { toast(e.message); }
+}
+
 function vForm() {
   const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
   const pagos = (t.pagos?.length ? t.pagos : [{ monto: '', a: 'Daniel' }]);
@@ -259,7 +288,7 @@ function actualizarCalc() {
 function render() {
   const app = $('#app');
   if (!S.token) { app.innerHTML = vLogin(); return; }
-  const v = { tablero: vTablero, nuevo: vForm, cuadres: vCuadres, historial: vHistorial }[S.vista] || vTablero;
+  const v = { tablero: vTablero, nuevo: vForm, cuadres: vCuadres, historial: vHistorial, usuarios: vUsuarios }[S.vista] || vTablero;
   app.innerHTML = header() + v() + nav();
   if (S.vista === 'nuevo') actualizarCalc();
 }
@@ -270,6 +299,7 @@ document.addEventListener('click', async e => {
   if (!el) return;
   if (el.dataset.vista) {
     if (el.dataset.vista === 'nuevo') S.editando = null;
+    if (el.dataset.vista === 'usuarios') { S.usuarios = null; S.editUsuario = null; }
     S.vista = el.dataset.vista; render(); window.scrollTo(0, 0); return;
   }
   if (el.dataset.filtro) { S.filtro.modo = el.dataset.filtro; render(); return; }
@@ -301,6 +331,8 @@ document.addEventListener('click', async e => {
       await api(`/api/cuadres?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
       await cargar(); toast(`Pago borrado. ${saldoTxt()}`, 7000);
     }
+    if (acc === 'editarusuario') { S.editUsuario = S.usuarios.find(x => x.nombre === el.dataset.nombre); render(); window.scrollTo(0, 0); }
+    if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
     if (acc === 'cancelar') { S.editando = null; S.vista = 'tablero'; render(); }
     if (acc === 'agregarpago') {
       $('#pagos').insertAdjacentHTML('beforeend', `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto placeholder="Monto">
@@ -371,6 +403,17 @@ document.addEventListener('submit', async e => {
         toast(`Trabajo guardado. ${saldoTxt()}`, 7000);
       }
       S.editando = null; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'fusuario') {
+    const err = $('#uerr');
+    try {
+      btn.disabled = true;
+      const r = await api('/api/usuarios', { method: 'POST', body: {
+        nombre: f.nombre.value, celular: f.celular.value.replace(/\D/g, ''), pin: f.pin.value || null, rol: f.rol.value,
+        activo: S.editUsuario ? f.activo.checked : true } });
+      toast(S.editUsuario ? `Cambios guardados: ${r.cambios.map(c => c.campo).join(', ') || 'ninguno'}.` : `Usuario ${f.nombre.value} creado.`);
+      S.editUsuario = null; S.usuarios = null; render();
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
   if (f.id === 'fcuadre') {

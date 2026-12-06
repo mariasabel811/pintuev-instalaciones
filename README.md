@@ -8,20 +8,19 @@ App web para el celular donde David registra las instalaciones de Daniel, Juan m
 
 ## Puesta en marcha
 
-1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
+1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `supabase/02-usuarios.sql` y después `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
 2. **Vercel**: Add New → Project → importa este repositorio. En Environment Variables agrega:
    - `SUPABASE_URL` (Supabase → Project Settings → API → Project URL)
    - `SUPABASE_SERVICE_ROLE_KEY` (misma pantalla, la clave `service_role`, nunca la pongas en el código)
 3. Deploy. En el celular abre el enlace y en el menú del navegador elige "Agregar a pantalla de inicio".
 
-Cada persona entra con su número de celular y una clave de 6 números, y puede cambiar la clave desde "Cuenta".
+Cada persona entra con su número de celular y una clave de 6 números, y puede cambiar la clave desde "Cuenta". El administrador crea usuarios, cambia celulares, claves y permisos, y desactiva usuarios desde la pestaña Usuarios.
 
 ## Permisos
 | Persona | Rol | Puede |
 |---|---|---|
 | David | registra | registrar, corregir, borrar, cuadres, marcar facturado |
 | Daniel | ingeniero | registrar, corregir, borrar, cuadres |
-| Juan | factura | ver y marcar facturado |
-| Pintuley | admin | todo |
+| Juan | admin | todo, y crea o edita usuarios desde la pestaña Usuarios |
 
 Pruebas de las reglas: `npm test`.
