@@ -11,6 +11,7 @@ const ETIQ = { fecha: 'Fecha', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', t
 const ETAPA = { aprobado: '25% Aprobado', instalado: '50% Instalado', facturado: '75% Facturado', cargado: '100% Cargado' };
 const hoyCO = () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
+export const MOTIVOS = ['Cliente', 'Daniel', 'David', 'Materiales', 'Clima', 'Otro'];
 const DINERO = new Set(['valor_total', 'utilidad', 'parte_daniel', 'saldo_cliente', 'daniel_debe', 'pintuley_debe']);
 const QUIEN = new Set(['Daniel', 'Pintuley', 'David']);
 
@@ -73,7 +74,7 @@ export default conSesion(async (req, res, u) => {
     const etapa = req.body?.etapa === 'aprobado' ? 'aprobado' : 'instalado';
     const { fila, errores } = armar(req.body || {}, etapa);
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
-    const [t] = await sb('trabajos', { method: 'POST', body: { ...fila, etapa, creado_por: u.nombre }, prefer: 'return=representation' });
+    const [t] = await sb('trabajos', { method: 'POST', body: { ...fila, etapa, ...(etapa === 'aprobado' ? { aprobado_en: hoyCO() } : {}), creado_por: u.nombre }, prefer: 'return=representation' });
     await log('trabajos', t.id, etapa === 'aprobado' ? 'creó (25% aprobado, por hacer)' : 'creó', u.nombre, null, null);
     return responder(res, 200, { trabajo: t });
   }
@@ -89,6 +90,9 @@ export default conSesion(async (req, res, u) => {
     const { fila, errores } = armar(req.body || {}, antes.etapa === 'aprobado' && !pasa ? 'aprobado' : 'instalado');
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
     if (pasa) fila.etapa = 'instalado';
+    if (antes.etapa === 'aprobado' && !pasa) fila.pagos = antes.pagos || []; // los abonos se manejan con "+ Abono"
+    if (antes.etapa === 'aprobado' && !pasa) delete fila.fecha; // la fecha se cambia con "Cambiar fecha" (pide el motivo)
+    if (antes.etapa === 'aprobado' && !pasa) delete fila.fecha_programada;
     const plata = ['valor_total', 'pagos', 'saldo_cliente', 'daniel_debe', 'pintuley_debe'].some(k => JSON.stringify(antes[k]) !== JSON.stringify(fila[k]));
     if (plata && antes.etapa === 'facturado') return responder(res, 400, { error: 'Ya está facturado. Para cambiar valores o pagos, primero quita la factura.' });
     if (plata && antes.etapa === 'cargado') return responder(res, 400, { error: 'Ya está cuadrado con Daniel. Para cambiar valores o pagos, primero deshaz el cuadre.' });
@@ -110,9 +114,31 @@ export default conSesion(async (req, res, u) => {
     if (acc === 'reprogramar') {
       if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
       if (antes.etapa !== 'aprobado') return responder(res, 400, { error: 'Solo se cambia la fecha de trabajos por hacer.' });
-      const f = String(req.body?.fecha || '');
+      const f = String(req.body?.fecha || ''), motivo = String(req.body?.motivo || ''), nota = String(req.body?.nota || '').trim() || null;
       if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
-      return cambiar({ fecha: f, fecha_programada: f }, 'cambió la fecha', req.body?.motivo);
+      if (f === antes.fecha) return responder(res, 400, { error: 'Esa ya es la fecha.' });
+      if (!MOTIVOS.includes(motivo)) return responder(res, 400, { error: 'Toca el motivo del cambio.' });
+      await sb('reprogramaciones', { method: 'POST', body: { trabajo_id: id, fecha_antes: antes.fecha, fecha_nueva: f, motivo, nota, usuario: u.nombre } });
+      return cambiar({ fecha: f, fecha_programada: f }, 'cambió la fecha', `Por: ${motivo}${nota ? ` · ${nota}` : ''}`);
+    }
+    if (acc === 'abono' || acc === 'quitarabono') {
+      if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
+      if (antes.etapa !== 'aprobado') return responder(res, 400, { error: 'Los abonos son para trabajos por hacer. Después se corrigen los pagos.' });
+      const pagos = [...(antes.pagos || [])];
+      if (acc === 'abono') {
+        const monto = Math.round(Number(req.body?.monto) || 0), a = req.body?.a, f = String(req.body?.fecha || '');
+        if (monto <= 0) return responder(res, 400, { error: 'Escribe el monto del abono.' });
+        if (!QUIEN.has(a)) return responder(res, 400, { error: 'Indica a quién le entró el abono.' });
+        if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
+        const ya = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
+        if (ya + monto > antes.valor_total) return responder(res, 400, { error: `Con este abono se pasa del valor cotizado (${pesos(antes.valor_total)}). Ya van ${pesos(ya)}.` });
+        pagos.push({ monto, a, fecha: f });
+        return cambiar({ pagos }, `registró abono de ${pesos(monto)} a ${a}`);
+      }
+      const i = Number(req.body?.i);
+      if (!(i >= 0 && i < pagos.length)) return responder(res, 400, { error: 'Ese abono no existe.' });
+      const [quitado] = pagos.splice(i, 1);
+      return cambiar({ pagos }, `quitó abono de ${pesos(quitado.monto)} a ${quitado.a}`, req.body?.motivo);
     }
     if (acc === 'facturar') {
       if (!puede(u, 'facturar')) return responder(res, 403, { error: 'No tienes permiso para facturar.' });

@@ -11,7 +11,7 @@ const ROLES = { registra: 'Registra trabajos', ingeniero: 'Ingeniero (registra y
 const S = {
   token: localStorage.getItem('tok'),
   usuario: JSON.parse(localStorage.getItem('usr') || 'null'),
-  vista: 'tablero', etapaForm: 'instalado', instalar: false, datos: null, usuarios: null, editUsuario: null, abierto: null, editando: null,
+  vista: 'tablero', etapaForm: 'instalado', indMes: 0, instalar: false, datos: null, usuarios: null, editUsuario: null, abierto: null, editando: null,
   filtro: { modo: 'todo', desde: '', hasta: '' },
 };
 const puede = a => S.usuario && PUEDE[a].includes(S.usuario.rol);
@@ -130,6 +130,12 @@ function bateria(t) {
   return `<span class="bat p${pct}" title="${pct}% ${nom}"><span class="cel"><span style="width:${pct}%"></span></span>${pct}% ${nom}</span>`;
 }
 
+const MOTIVOS = ['Cliente', 'Daniel', 'David', 'Materiales', 'Clima', 'Otro'];
+const reprog = t => (S.datos?.reprogramaciones || []).filter(r => r.trabajo_id === t.id);
+const abonado = t => (t.pagos || []).reduce((s, p) => s + Number(p.monto || 0), 0);
+const abonadoTxt = t => abonado(t) ? `<span class="tag ${abonado(t) >= t.valor_total ? 'v' : 'b'}">Abonado ${pesos(abonado(t))} de ${pesos(t.valor_total)}</span>` : '<span class="tag m">Sin abonos</span>';
+const chipsQuien = (sel = 'Daniel') => `<input type="hidden" name="a" value="${sel}"><div class="quien"><span class="mut small">Le entró a</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="elegir" data-campo="a" data-q="${q}" aria-pressed="${q === sel}">${q}</button>`).join('')}</div>`;
+
 function porHacerHtml() {
   const ph = S.datos.trabajos.filter(t => t.etapa === 'aprobado').sort((a, b) => a.fecha.localeCompare(b.fecha));
   if (!ph.length) return '';
@@ -140,7 +146,12 @@ function accionesEtapa(t) {
   const id = t.id, deuda = t.daniel_debe ? `Daniel le paga a Pintuley ${pesos(t.daniel_debe)}` : t.pintuley_debe ? `Pintuley le paga a Daniel ${pesos(t.pintuley_debe)}` : 'No hay plata que pasar';
   if (t.etapa === 'aprobado') return `
     ${puede('registrar') ? `<button class="sm pri" data-acc="instalar" data-id="${id}">⚡ Ya se instaló (50%)</button>` : ''}
-    ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="reprogramar" data-id="${id}"><label>Cambiar la fecha en que toca ir<input type="date" name="fecha" value="${t.fecha}" required></label>
+    ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="abono" data-id="${id}"><label>+ Abono (lo que falta: ${pesos(Math.max(0, t.valor_total - abonado(t)))})<input name="monto" inputmode="numeric" data-dinero placeholder="$" required></label>
+      ${chipsQuien()}<label>Fecha del abono<input type="date" name="fecha" value="${hoy()}" required></label>
+      <button class="sm">Guardar abono</button></form>` : ''}
+    ${puede('registrar') ? `<form class="paso" id="fpaso2" data-paso="reprogramar" data-id="${id}"><label>Cambiar la fecha en que toca ir<input type="date" name="fecha" value="${t.fecha}" required></label>
+      <input type="hidden" name="motivo" value=""><div class="quien"><span class="mut small">¿Por qué?</span>${MOTIVOS.map(m => `<button type="button" class="chip" data-acc="elegir" data-campo="motivo" data-q="${m}" aria-pressed="false">${m}</button>`).join('')}</div>
+      <label>Nota (opcional)<input name="nota" autocomplete="off" placeholder="Ej: el cliente no estaba"></label>
       <button class="sm ghost">Cambiar fecha</button></form>` : ''}`;
   if (t.etapa === 'instalado') return puede('facturar') ? `<form class="paso" id="fpaso" data-paso="facturar" data-id="${id}">
       <label>Número de factura de Pintuley (valor ${pesos(t.valor_total)})<input name="factura_num" required autocomplete="off" placeholder="Ej: FE-1234"></label>
@@ -168,15 +179,16 @@ function cardTrabajo(t) {
   return `<article class="card job" data-abrir="${t.id}">
     <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
     <div class="l2">${t.etapa === 'aprobado' ? `<b class="${t.fecha < hoy() ? 'atras' : ''}">Toca ir: ${fechaCO(t.fecha)}</b>` : fechaCO(t.fecha)} · ${esc(t.ubicacion)}${t.tipo ? ` · ${esc(t.tipo)}` : ''}</div>
-    <div class="l3">${bateria(t)}
+    <div class="l3">${bateria(t)}${t.etapa === 'aprobado' ? abonadoTxt(t) : ''}${reprog(t).length ? `<span class="tag w">Reprogramado ${reprog(t).length} ${reprog(t).length === 1 ? 'vez' : 'veces'}</span>` : ''}
       ${t.etapa === 'aprobado' || t.etapa === 'cargado' ? '' : deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>` : ''}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         <tr><td>Trabajo</td><td>${esc([t.tipo, t.trabajo].filter(Boolean).join(' – ') || '—')}</td></tr>
-        <tr><td>Valor total</td><td class="num">${pesos(t.valor_total)}</td></tr>
+        <tr><td>${t.etapa === 'aprobado' ? 'Valor cotizado' : 'Valor total'}</td><td class="num">${pesos(t.valor_total)}</td></tr>
         <tr><td>Utilidad Pintuley (${t.pct_utilidad}%)</td><td class="num">${pesos(t.utilidad)}</td></tr>
         <tr><td>Parte de Daniel</td><td class="num">${pesos(t.parte_daniel)}</td></tr>
-        <tr><td>Pagos</td><td>${(t.pagos || []).map(p => `${esc(p.a)} ${pesos(p.monto)}`).join('<br>') || '—'}</td></tr>
+        <tr><td>${t.etapa === 'aprobado' ? 'Abonos' : 'Pagos'}</td><td>${(t.pagos || []).map((p, i) => `${esc(p.a)} ${pesos(p.monto)}${p.fecha ? ` <span class="mut">(${fechaCO(p.fecha)})</span>` : ''}${t.etapa === 'aprobado' && puede('registrar') ? ` <button class="sm ghost x" data-acc="quitarabono" data-id="${t.id}" data-i="${i}" aria-label="Quitar abono">✕</button>` : ''}`).join('<br>') || '—'}</td></tr>
+        ${reprog(t).length ? `<tr><td>Cambios de fecha</td><td>${reprog(t).map(r => `${fechaCO(r.fecha_antes)} → ${fechaCO(r.fecha_nueva)} · <b>${esc(r.motivo)}</b>${r.nota ? ` (${esc(r.nota)})` : ''} · ${esc(r.usuario)}`).join('<br>')}</td></tr>` : ''}
         <tr><td>Saldo del cliente</td><td class="num">${pesos(t.saldo_cliente)}</td></tr>
         ${t.deuda_nota ? `<tr><td>Nota de deuda</td><td>${esc(t.deuda_nota)}</td></tr>` : ''}
         ${t.notas ? `<tr><td>Notas</td><td>${esc(t.notas)}</td></tr>` : ''}
@@ -238,7 +250,7 @@ function vUsuarios() {
   if (!S.usuarios) { cargarUsuarios(); return `<div class="wrap"><div class="empty">Cargando…</div></div>`; }
   const e = S.editUsuario;
   const opt = Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${e?.rol === k ? 'selected' : ''}>${t}</option>`).join('');
-  return `<div class="wrap">${vTipos()}
+  return `<div class="wrap">${vIndicadores()}${vTipos()}
     <h2>${e ? `Editar a ${esc(e.nombre)}` : 'Nuevo usuario'}</h2>
     <form class="card" id="fusuario">
       <label>Nombre<input name="nombre" value="${esc(e?.nombre)}" ${e ? 'readonly' : ''} required autocomplete="off"></label>
@@ -255,6 +267,27 @@ function vUsuarios() {
       <div class="mut small">${esc(x.celular)} · ${esc(ROLES[x.rol] || x.rol)}</div>
       <div class="acts"><button class="sm ghost" data-acc="editarusuario" data-nombre="${esc(x.nombre)}">Editar</button></div></div>`).join('')}
   </div>`;
+}
+
+// Números del mes: aprobados, instalados, cambios de fecha y por qué, días de aprobado a instalado.
+function vIndicadores() {
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - S.indMes);
+  const mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const enMes = f => String(f || '').slice(0, 7) === mes;
+  const trs = S.datos?.trabajos || [];
+  const rps = (S.datos?.reprogramaciones || []).filter(r => enMes(new Date(new Date(r.creado_en) - 5 * 36e5).toISOString()));
+  const aprob = trs.filter(t => enMes(t.aprobado_en)).length;
+  const inst = trs.filter(t => t.etapa !== 'aprobado' && enMes(t.fecha));
+  const conAprob = inst.filter(t => t.aprobado_en);
+  const dias = conAprob.length ? Math.round(conAprob.reduce((s, t) => s + (new Date(t.fecha) - new Date(t.aprobado_en)) / 864e5, 0) / conAprob.length) : null;
+  const porMotivo = MOTIVOS.map(m => [m, rps.filter(r => r.motivo === m).length]).filter(x => x[1]);
+  const nombreMes = d.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
+  const k = (t, v) => `<div class="kpi"><div class="k">${t}</div><div class="v num">${v}</div></div>`;
+  return `<h2>Números de ${nombreMes}</h2>
+    <div class="filtro"><button class="chip" data-acc="indmes" data-q="0" aria-pressed="${S.indMes === 0}">Este mes</button><button class="chip" data-acc="indmes" data-q="1" aria-pressed="${S.indMes === 1}">Mes pasado</button></div>
+    <div class="kpis">${k('Aprobados', aprob)}${k('Instalados', inst.length)}${k('Cambios de fecha', rps.length)}</div>
+    <div class="card small">${porMotivo.length ? `<b>Cambios de fecha por:</b> ${porMotivo.map(([m, n]) => `${m} ${n}`).join(' · ')}` : 'Sin cambios de fecha en este mes.'}
+      <br><b>De aprobado a instalado:</b> ${dias === null ? 'todavía sin datos' : `${dias} día(s) en promedio`}</div>`;
 }
 
 // Cuántos trabajos hay de cada tipo (todos los registrados, sin filtro de fechas).
@@ -289,7 +322,7 @@ function usados(campo) {
 const lista = (id, campo) => `<datalist id="${id}">${usados(campo).map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
 const QUIENES = ['Daniel', 'Pintuley', 'David'];
 const filaPago = (p = { monto: '', a: 'Daniel' }) => `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto value="${fmtInput(p.monto)}" placeholder="Monto">
-      <input type="hidden" data-pa value="${esc(p.a || 'Daniel')}">
+      <input type="hidden" data-pa value="${esc(p.a || 'Daniel')}"><input type="hidden" data-pfecha value="${esc(p.fecha || '')}">
       <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button>
       <div class="quien"><span class="mut small">Le pagaron a</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="pagoa" data-q="${q}" aria-pressed="${q === (p.a || 'Daniel')}">${q}</button>`).join('')}</div></div>`;
 
@@ -306,7 +339,7 @@ function vForm() {
       <button type="button" class="chip" data-acc="etapaform" data-q="instalado" aria-pressed="${!aprob}">🔋 50% Ya instalado</button></div>`}
     <label>Cliente<input name="cliente" value="${esc(t.cliente)}" list="l-cliente" required autocomplete="off" placeholder="Escribe y elige"></label>
     <label>Barrio y ciudad<input name="ubicacion" value="${esc(t.ubicacion)}" list="l-ubicacion" placeholder="Ej: Los Colores, Medellín" required autocomplete="off"></label>
-    <label><span id="lfecha">${aprob ? 'Fecha en que toca ir' : 'Fecha en que se hizo'}</span><input type="date" name="fecha" value="${t.fecha}" required></label>
+    <label><span id="lfecha">${aprob ? 'Fecha en que toca ir' : 'Fecha en que se hizo'}</span><input type="date" name="fecha" value="${t.fecha}" required ${S.editando && aprob ? 'readonly title="Usa Cambiar fecha en la tarjeta"' : ''}></label>
     <div class="mut small" style="margin-bottom:6px">Tipo de trabajo</div>
     <input type="hidden" name="tipo" value="${esc(t.tipo)}">
     <div class="tipos">${(S.datos?.tipos || []).filter(x => x.activo !== false || x.nombre === t.tipo).map(x =>
@@ -328,7 +361,7 @@ function vForm() {
     </div>
     </div>
     <label>Notas (opcional)<textarea name="notas">${esc(t.notas)}</textarea></label>
-    ${S.editando ? `<label>Motivo de la corrección<input name="motivo" placeholder="Ej: el valor era otro"></label>` : ''}
+    ${S.editando && !S.instalar ? `<label>Motivo de la corrección<input name="motivo" placeholder="Ej: el valor era otro"></label>` : ''}
     <div class="err" id="ferr"></div>
     <div class="row"><button type="button" class="ghost" data-acc="cancelar">Cancelar</button><button class="pri" id="bguardar">${S.instalar ? 'Guardar: ya se instaló' : S.editando ? 'Guardar corrección' : aprob ? 'Guardar por hacer' : 'Guardar trabajo'}</button></div>
   </form>${lista('l-cliente', 'cliente')}${lista('l-ubicacion', 'ubicacion')}${lista('l-trabajo', 'trabajo')}</div>`;
@@ -336,7 +369,7 @@ function vForm() {
 
 function leerForm() {
   const f = $('#ftrabajo'), v = n => f.elements[n]?.value ?? '';
-  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value }))
+  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value, fecha: $('[data-pfecha]', r)?.value || undefined }))
     .filter(p => p.monto > 0);
   const md = v('m_daniel'), mp = v('m_pintuley');
   return {
@@ -393,7 +426,7 @@ document.addEventListener('click', async e => {
     if (acc === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(resumen(t))}`, '_blank');
     if (acc === 'editar') { S.editando = structuredClone(t); S.instalar = false; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); }
     if (acc === 'instalar') {
-      S.editando = { ...structuredClone(t), fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
+      S.editando = { ...structuredClone(t), fecha: hoy(), pagos: t.pagos?.length ? structuredClone(t.pagos) : [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
       S.instalar = true; S.vista = 'nuevo'; render(); window.scrollTo(0, 0);
     }
     if (acc === 'etapaform') {
@@ -427,6 +460,18 @@ document.addEventListener('click', async e => {
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
     if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); }
     if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
+    if (acc === 'elegir') {
+      const f = el.closest('form'); f.elements[el.dataset.campo].value = el.dataset.q;
+      f.querySelectorAll(`[data-acc=elegir][data-campo=${el.dataset.campo}]`).forEach(b => b.setAttribute('aria-pressed', b === el));
+      S.sucio = true;
+    }
+    if (acc === 'quitarabono') {
+      const p = t.pagos[Number(el.dataset.i)];
+      const motivo = prompt(`¿Quitar el abono de ${pesos(p.monto)} a ${p.a}? Escribe el motivo:`);
+      if (motivo === null) return;
+      await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body: { accion: 'quitarabono', i: Number(el.dataset.i), motivo } });
+      S.abierto = id; await cargar(); toast('Abono quitado.');
+    }
     if (acc === 'tipo') {
       const f = $('#ftrabajo'); f.tipo.value = el.dataset.q;
       f.querySelectorAll('[data-acc=tipo]').forEach(b => b.setAttribute('aria-pressed', b === el));
@@ -441,6 +486,7 @@ document.addEventListener('click', async e => {
       el.previousElementSibling.click();
       toast(`Tipo "${tipo.nombre}" guardado. La próxima vez ya aparece.`);
     }
+    if (acc === 'indmes') { S.indMes = Number(el.dataset.q); render(); }
     if (acc === 'renombrartipo' || acc === 'ocultartipo') {
       const x = S.datos.tipos.find(y => y.id === id);
       let body;
@@ -462,8 +508,15 @@ document.addEventListener('click', async e => {
       const f = $('#ftrabajo'), valor = digitos(f.valor_total.value);
       if (!valor) { toast('Primero escribe el valor total.'); f.valor_total.focus(); return; }
       const filas = [...f.querySelectorAll('.pago')];
-      const a = filas[0] ? $('[data-pa]', filas[0]).value : 'Daniel';
-      $('#pagos').innerHTML = filaPago({ monto: valor, a });
+      const llenas = filas.filter(r => digitos($('[data-pmonto]', r).value) > 0);
+      const ya = llenas.reduce((s, r) => s + digitos($('[data-pmonto]', r).value), 0);
+      const ref = llenas.at(-1) || filas[0];
+      const a = ref ? $('[data-pa]', ref).value : 'Daniel';
+      if (!ya) $('#pagos').innerHTML = filaPago({ monto: valor, a });
+      else {
+        filas.filter(r => !llenas.includes(r)).forEach(r => r.remove());
+        if (valor > ya) $('#pagos').insertAdjacentHTML('beforeend', filaPago({ monto: valor - ya, a }));
+      }
       f.saldo_cliente.value = '';
       S.sucio = true; actualizarCalc();
     }
@@ -538,16 +591,17 @@ document.addEventListener('submit', async e => {
       S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
-  if (f.id === 'fpaso') {
+  if (f.classList.contains('paso')) {
     const id = Number(f.dataset.id), paso = f.dataset.paso;
     try {
+      if (paso === 'reprogramar' && !f.elements.motivo.value) return toast('Toca por qué se cambia la fecha.');
       btn.disabled = true;
       const body = { accion: paso };
-      if (f.fecha) body.fecha = f.fecha.value;
-      if (f.factura_num) body.factura_num = f.factura_num.value;
+      for (const k of ['fecha', 'factura_num', 'motivo', 'nota', 'a']) if (f.elements[k]) body[k] = f.elements[k].value;
+      if (f.elements.monto) body.monto = digitos(f.elements.monto.value);
       await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body });
       S.abierto = id; await cargar();
-      toast({ reprogramar: 'Fecha cambiada. Queda en el historial.', facturar: '🔋 Facturado (75%).', cargar: `🔋 Cargado al 100%. ${saldoTxt()}` }[paso], 7000);
+      toast({ abono: 'Abono guardado.', reprogramar: 'Fecha cambiada. Queda guardado el motivo.', facturar: '🔋 Facturado (75%).', cargar: `🔋 Cargado al 100%. ${saldoTxt()}` }[paso], 7000);
     } catch (x) { toast(x.message); btn.disabled = false; }
   }
   if (f.id === 'fusuario') {

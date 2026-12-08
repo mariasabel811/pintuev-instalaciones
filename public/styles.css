@@ -95,3 +95,5 @@ nav.tabs button.new .i{background:var(--ver);color:#03130a;border-radius:99px;wi
 .pasos{margin:12px 0;display:grid;gap:10px}.pasos form.paso{display:grid;gap:6px}.pasos form.paso label{margin:0}
 .atras{color:var(--bad)}
 .etapas .chip{flex:1 1 45%}
+.det button.x{min-height:28px;padding:0 8px;font-size:12px}
+.card.small{font-size:14px}

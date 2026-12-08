@@ -19,7 +19,7 @@ export function calcular(t) {
   const pct = pctUtilidad(total);
   const utilidad = Math.round((total * pct) / 100);
   const parte_daniel = total - utilidad;
-  const pagos = (t.pagos || []).map(p => ({ monto: Math.round(Number(p.monto) || 0), a: p.a }));
+  const pagos = (t.pagos || []).map(p => ({ monto: Math.round(Number(p.monto) || 0), a: p.a, ...(/^\d{4}-\d{2}-\d{2}$/.test(p.fecha || '') ? { fecha: p.fecha } : {}) }));
   const saldo = Math.round(Number(t.saldo_cliente) || 0);
   const pagado = pagos.reduce((s, p) => s + p.monto, 0);
   const lados = new Set(pagos.map(p => lado(p.a)));
