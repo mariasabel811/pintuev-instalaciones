@@ -2,10 +2,10 @@ import { sb, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
 import { calcular, pesos, pagoTxt } from '../lib/calc.js';
 
-const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel',
+const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel', 'utilidad_manual',
   'pagos', 'saldo_cliente', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
 const ETIQ = { fecha: 'Fecha', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
-  pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente',
+  pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', utilidad_manual: 'Utilidad manual', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente',
   deuda_tipo: 'Tipo de deuda', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', deuda_nota: 'Nota de deuda', notas: 'Notas', estado: 'Estado',
   etapa: 'Etapa', fecha_programada: 'Fecha programada', factura_num: 'Factura Pintuley', cargado_en: 'Cuadrado con Daniel' };
 const ETAPA = { aprobado: '25% Aprobado', instalado: '50% Instalado', facturado: '75% Facturado', cargado: '100% Cargado' };
@@ -23,11 +23,11 @@ function armar(b, etapa = 'instalado') {
   if (txt('fecha') && !/^\d{4}-\d{2}-\d{2}$/.test(txt('fecha'))) errores.push('Fecha inválida.');
   const pagos = Array.isArray(b.pagos) ? b.pagos : [];
   if (pagos.some(p => !QUIEN.has(p.a))) errores.push('Cada pago debe decir si entró a Daniel, Pintuley o David.');
-  const c = calcular({ valor_total: b.valor_total, pagos, saldo_cliente: b.saldo_cliente, deuda_manual: b.deuda_manual });
+  const c = calcular({ valor_total: b.valor_total, pagos, saldo_cliente: b.saldo_cliente, deuda_manual: b.deuda_manual, parte_daniel_manual: b.parte_daniel_manual });
   errores.push(...c.errores);
   const fila = {
     fecha: txt('fecha'), cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
-    valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel,
+    valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel, utilidad_manual: c.utilidad_manual,
     pagos: c.pagos, saldo_cliente: c.saldo_cliente, deuda_tipo: c.deuda_tipo,
     daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
     deuda_nota: c.deuda_tipo === 'auto' ? null : (txt('deuda_nota') || null),
@@ -40,11 +40,12 @@ function armar(b, etapa = 'instalado') {
 function armarAprobado(b, txt, errores) {
   for (const k of ['fecha', 'cliente', 'ubicacion', 'tipo']) if (!txt(k)) errores.push(`Falta: ${ETIQ[k]}.`);
   if (txt('fecha') && !FECHA.test(txt('fecha'))) errores.push('Fecha inválida.');
-  const c = calcular({ valor_total: b.valor_total, pagos: [], saldo_cliente: b.valor_total });
+  const c = calcular({ valor_total: b.valor_total, pagos: [], saldo_cliente: b.valor_total, parte_daniel_manual: b.parte_daniel_manual });
   if (c.valor_total <= 0) errores.push('Escribe el valor cotizado.');
+  if (c.utilidad_manual) errores.push(...c.errores.filter(e => e.includes('Daniel no puede')));
   const fila = {
     fecha: txt('fecha'), fecha_programada: txt('fecha') || null, cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
-    valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel,
+    valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel, utilidad_manual: c.utilidad_manual,
     pagos: [], saldo_cliente: 0, deuda_tipo: 'por_definir', daniel_debe: 0, pintuley_debe: 0, deuda_nota: null,
     notas: txt('notas') || null,
   };
@@ -52,7 +53,7 @@ function armarAprobado(b, txt, errores) {
 }
 
 const mostrar = (k, v) => k === 'pagos' ? (v || []).map(pagoTxt).join(' + ')
-  : DINERO.has(k) ? pesos(v) : k === 'etapa' ? (ETAPA[v] || v) : (v ?? '—');
+  : DINERO.has(k) ? pesos(v) : k === 'etapa' ? (ETAPA[v] || v) : k === 'utilidad_manual' ? (v ? 'Sí' : 'No') : (v ?? '—');
 
 function diff(antes, despues) {
   const out = [];
