@@ -82,7 +82,7 @@ function vLogin() {
 
 function nav() {
   const b = (v, i, t, cls = '') => `<button class="${cls}" data-vista="${v}" ${S.vista === v ? 'aria-current="page"' : ''}><span class="i">${i}</span>${t}</button>`;
-  return `<nav class="tabs" style="grid-template-columns:repeat(${3 + puede('registrar') + puede('usuarios')},1fr)">${b('tablero', '▦', 'Tablero')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}${puede('usuarios') ? b('usuarios', '☺', 'Usuarios') : ''}</nav>`;
+  return `<nav class="tabs" style="grid-template-columns:repeat(${3 + puede('registrar') + puede('usuarios')},1fr)">${b('tablero', '▦', 'Tablero')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}${puede('usuarios') ? b('usuarios', '⚙', 'Ajustes') : ''}</nav>`;
 }
 
 function header() {
@@ -135,12 +135,12 @@ function cardTrabajo(t) {
   const hist = S.datos.historial.filter(h => h.tabla === 'trabajos' && h.registro_id === t.id);
   return `<article class="card job" data-abrir="${t.id}">
     <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
-    <div class="l2">${fechaCO(t.fecha)} · ${esc(t.ubicacion)}</div>
+    <div class="l2">${fechaCO(t.fecha)} · ${esc(t.ubicacion)}${t.tipo ? ` · ${esc(t.tipo)}` : ''}</div>
     <div class="l3">${t.estado === 'facturado' ? '<span class="tag v">Facturado</span>' : '<span class="tag w">Pendiente de facturar</span>'}
       ${deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>` : ''}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
-        <tr><td>Trabajo</td><td>${esc(t.trabajo)}</td></tr>
+        <tr><td>Trabajo</td><td>${esc([t.tipo, t.trabajo].filter(Boolean).join(' – ') || '—')}</td></tr>
         <tr><td>Valor total</td><td class="num">${pesos(t.valor_total)}</td></tr>
         <tr><td>Utilidad Pintuley (${t.pct_utilidad}%)</td><td class="num">${pesos(t.utilidad)}</td></tr>
         <tr><td>Parte de Daniel</td><td class="num">${pesos(t.parte_daniel)}</td></tr>
@@ -203,7 +203,7 @@ function vUsuarios() {
   if (!S.usuarios) { cargarUsuarios(); return `<div class="wrap"><div class="empty">Cargando…</div></div>`; }
   const e = S.editUsuario;
   const opt = Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${e?.rol === k ? 'selected' : ''}>${t}</option>`).join('');
-  return `<div class="wrap">
+  return `<div class="wrap">${vTipos()}
     <h2>${e ? `Editar a ${esc(e.nombre)}` : 'Nuevo usuario'}</h2>
     <form class="card" id="fusuario">
       <label>Nombre<input name="nombre" value="${esc(e?.nombre)}" ${e ? 'readonly' : ''} required autocomplete="off"></label>
@@ -220,6 +220,21 @@ function vUsuarios() {
       <div class="mut small">${esc(x.celular)} · ${esc(ROLES[x.rol] || x.rol)}</div>
       <div class="acts"><button class="sm ghost" data-acc="editarusuario" data-nombre="${esc(x.nombre)}">Editar</button></div></div>`).join('')}
   </div>`;
+}
+
+// Cuántos trabajos hay de cada tipo (todos los registrados, sin filtro de fechas).
+function vTipos() {
+  const trs = S.datos?.trabajos || [];
+  const cuenta = n => trs.filter(t => t.tipo === n);
+  const sinTipo = trs.filter(t => !t.tipo);
+  const fila = (x, lista) => `<div class="card tipo"><div class="l1"><b>${esc(x.nombre)}</b>${x.activo === false ? '<span class="tag m">Oculto</span>' : ''}</div>
+      <div class="mut small">${lista.length} trabajo(s) · ${pesos(lista.reduce((a, t) => a + Number(t.valor_total || 0), 0))}</div>
+      ${x.id ? `<div class="acts"><button class="sm ghost" data-acc="renombrartipo" data-id="${x.id}">Cambiar nombre</button>
+        <button class="sm ghost" data-acc="ocultartipo" data-id="${x.id}">${x.activo === false ? 'Mostrar al registrar' : 'Ocultar al registrar'}</button></div>` : ''}</div>`;
+  const tipos = [...(S.datos?.tipos || [])].sort((a, b) => cuenta(b.nombre).length - cuenta(a.nombre).length);
+  return `<h2>Tipos de trabajo</h2>
+    ${tipos.map(x => fila(x, cuenta(x.nombre))).join('')}
+    ${sinTipo.length ? fila({ nombre: 'Sin tipo (registros viejos)' }, sinTipo) : ''}`;
 }
 
 async function cargarUsuarios() {
@@ -251,7 +266,12 @@ function vForm() {
     <label>Cliente<input name="cliente" value="${esc(t.cliente)}" list="l-cliente" required autocomplete="off" placeholder="Escribe y elige"></label>
     <label>Barrio y ciudad<input name="ubicacion" value="${esc(t.ubicacion)}" list="l-ubicacion" placeholder="Ej: Los Colores, Medellín" required autocomplete="off"></label>
     <label>Fecha<input type="date" name="fecha" value="${t.fecha}" required></label>
-    <label>Trabajo hecho<input name="trabajo" value="${esc(t.trabajo)}" list="l-trabajo" required autocomplete="off" placeholder="Escribe y elige, o escribe uno nuevo"></label>
+    <div class="mut small" style="margin-bottom:6px">Tipo de trabajo</div>
+    <input type="hidden" name="tipo" value="${esc(t.tipo)}">
+    <div class="tipos">${(S.datos?.tipos || []).filter(x => x.activo !== false || x.nombre === t.tipo).map(x =>
+      `<button type="button" class="chip" data-acc="tipo" data-q="${esc(x.nombre)}" aria-pressed="${x.nombre === t.tipo}">${esc(x.nombre)}</button>`).join('')}
+      <button type="button" class="chip nuevo" data-acc="nuevotipo">+ Nuevo tipo</button></div>
+    <label>Detalle (opcional)<input name="trabajo" value="${esc(t.trabajo)}" list="l-trabajo" autocomplete="off" placeholder="Ej: toma 14-50, manguera 10 m"></label>
     <label>Valor total cobrado<input name="valor_total" inputmode="numeric" data-dinero value="${fmtInput(t.valor_total)}" placeholder="$" required></label>
     <div class="mut small" style="margin-bottom:6px">Pagos recibidos (a quién entró cada uno)</div>
     <div id="pagos">${pagos.map(p => filaPago(p)).join('')}</div>
@@ -277,7 +297,7 @@ function leerForm() {
     .filter(p => p.monto > 0);
   const md = v('m_daniel'), mp = v('m_pintuley');
   return {
-    fecha: v('fecha'), cliente: v('cliente'), ubicacion: v('ubicacion'), trabajo: v('trabajo'),
+    fecha: v('fecha'), cliente: v('cliente'), ubicacion: v('ubicacion'), tipo: v('tipo'), trabajo: v('trabajo'),
     valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')),
     deuda_manual: (md || mp) ? { daniel_debe: digitos(md), pintuley_debe: digitos(mp) } : null,
     deuda_nota: v('deuda_nota'), notas: v('notas'), motivo: v('motivo'),
@@ -350,6 +370,31 @@ document.addEventListener('click', async e => {
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
     if (acc === 'cancelar') { S.editando = null; S.vista = 'tablero'; render(); }
     if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
+    if (acc === 'tipo') {
+      const f = $('#ftrabajo'); f.tipo.value = el.dataset.q;
+      f.querySelectorAll('[data-acc=tipo]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      S.sucio = true;
+    }
+    if (acc === 'nuevotipo') {
+      const nombre = prompt('Nombre del nuevo tipo de trabajo (ej: Instalación de tomacorriente):');
+      if (!nombre?.trim()) return;
+      const { tipo } = await api('/api/tipos', { method: 'POST', body: { nombre } });
+      S.datos.tipos = [...S.datos.tipos.filter(x => x.id !== tipo.id), tipo];
+      el.insertAdjacentHTML('beforebegin', `<button type="button" class="chip" data-acc="tipo" data-q="${esc(tipo.nombre)}" aria-pressed="false">${esc(tipo.nombre)}</button>`);
+      el.previousElementSibling.click();
+      toast(`Tipo "${tipo.nombre}" guardado. La próxima vez ya aparece.`);
+    }
+    if (acc === 'renombrartipo' || acc === 'ocultartipo') {
+      const x = S.datos.tipos.find(y => y.id === id);
+      let body;
+      if (acc === 'renombrartipo') {
+        const nombre = prompt(`Nuevo nombre para "${x.nombre}" (también cambia en los trabajos ya registrados):`, x.nombre);
+        if (!nombre?.trim() || nombre.trim() === x.nombre) return;
+        body = { nombre };
+      } else body = { activo: x.activo === false };
+      await api(`/api/tipos?id=${id}`, { method: 'PATCH', body });
+      await cargar(); toast('Listo, guardado.');
+    }
     if (acc === 'pagoa') {
       const fila = el.closest('.pago');
       $('[data-pa]', fila).value = el.dataset.q;
@@ -418,6 +463,7 @@ document.addEventListener('submit', async e => {
   }
   if (f.id === 'ftrabajo') {
     const d = leerForm(), err = $('#ferr');
+    if (!d.tipo) { err.textContent = 'Toca el tipo de trabajo.'; return; }
     if (!d.pagos.length && !d.saldo_cliente) { err.textContent = 'Agrega al menos un pago o el saldo pendiente.'; return; }
     try {
       btn.disabled = true; err.textContent = '';

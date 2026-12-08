@@ -2,9 +2,9 @@ import { sb, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
 import { calcular, pesos } from '../lib/calc.js';
 
-const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel',
+const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel',
   'pagos', 'saldo_cliente', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
-const ETIQ = { fecha: 'Fecha', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', trabajo: 'Trabajo', valor_total: 'Valor total',
+const ETIQ = { fecha: 'Fecha', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
   pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente',
   deuda_tipo: 'Tipo de deuda', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', deuda_nota: 'Nota de deuda', notas: 'Notas', estado: 'Estado' };
 const DINERO = new Set(['valor_total', 'utilidad', 'parte_daniel', 'saldo_cliente', 'daniel_debe', 'pintuley_debe']);
@@ -13,14 +13,14 @@ const QUIEN = new Set(['Daniel', 'Pintuley', 'David']);
 function armar(b) {
   const txt = k => String(b[k] ?? '').trim();
   const errores = [];
-  for (const k of ['fecha', 'cliente', 'ubicacion', 'trabajo']) if (!txt(k)) errores.push(`Falta: ${ETIQ[k]}.`);
+  for (const k of ['fecha', 'cliente', 'ubicacion', 'tipo']) if (!txt(k)) errores.push(`Falta: ${ETIQ[k]}.`);
   if (txt('fecha') && !/^\d{4}-\d{2}-\d{2}$/.test(txt('fecha'))) errores.push('Fecha inválida.');
   const pagos = Array.isArray(b.pagos) ? b.pagos : [];
   if (pagos.some(p => !QUIEN.has(p.a))) errores.push('Cada pago debe decir si entró a Daniel, Pintuley o David.');
   const c = calcular({ valor_total: b.valor_total, pagos, saldo_cliente: b.saldo_cliente, deuda_manual: b.deuda_manual });
   errores.push(...c.errores);
   const fila = {
-    fecha: txt('fecha'), cliente: txt('cliente'), ubicacion: txt('ubicacion'), trabajo: txt('trabajo'),
+    fecha: txt('fecha'), cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
     valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel,
     pagos: c.pagos, saldo_cliente: c.saldo_cliente, deuda_tipo: c.deuda_tipo,
     daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
