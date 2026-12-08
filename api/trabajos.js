@@ -2,9 +2,9 @@ import { sb, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
 import { calcular, pesos, pagoTxt } from '../lib/calc.js';
 
-const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel', 'utilidad_manual',
+const CAMPOS = ['fecha', 'hora', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel', 'utilidad_manual',
   'pagos', 'saldo_cliente', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
-const ETIQ = { fecha: 'Fecha', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
+const ETIQ = { fecha: 'Fecha', hora: 'Hora', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
   pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', utilidad_manual: 'Utilidad manual', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente',
   deuda_tipo: 'Tipo de deuda', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', deuda_nota: 'Nota de deuda', notas: 'Notas', estado: 'Estado',
   etapa: 'Etapa', fecha_programada: 'Fecha programada', factura_num: 'Factura Pintuley', cargado_en: 'Cuadrado con Daniel' };
@@ -14,6 +14,8 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 export const MOTIVOS = ['Cliente', 'Daniel', 'David', 'Materiales', 'Clima', 'Otro'];
 const DINERO = new Set(['valor_total', 'utilidad', 'parte_daniel', 'saldo_cliente', 'daniel_debe', 'pintuley_debe']);
 const QUIEN = new Set(['Daniel', 'Pintuley', 'David']);
+
+const hora = b => /^\d{2}:\d{2}$/.test(String(b.hora || '')) ? b.hora : null;
 
 function armar(b, etapa = 'instalado') {
   const txt = k => String(b[k] ?? '').trim();
@@ -26,7 +28,7 @@ function armar(b, etapa = 'instalado') {
   const c = calcular({ valor_total: b.valor_total, pagos, saldo_cliente: b.saldo_cliente, deuda_manual: b.deuda_manual, parte_daniel_manual: b.parte_daniel_manual });
   errores.push(...c.errores);
   const fila = {
-    fecha: txt('fecha'), cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
+    fecha: txt('fecha'), hora: hora(b), cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
     valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel, utilidad_manual: c.utilidad_manual,
     pagos: c.pagos, saldo_cliente: c.saldo_cliente, deuda_tipo: c.deuda_tipo,
     daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
@@ -44,7 +46,7 @@ function armarAprobado(b, txt, errores) {
   if (c.valor_total <= 0) errores.push('Escribe el valor cotizado.');
   if (c.utilidad_manual) errores.push(...c.errores.filter(e => e.includes('Daniel no puede')));
   const fila = {
-    fecha: txt('fecha'), fecha_programada: txt('fecha') || null, cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
+    fecha: txt('fecha'), hora: hora(b), fecha_programada: txt('fecha') || null, cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
     valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel, utilidad_manual: c.utilidad_manual,
     pagos: [], saldo_cliente: 0, deuda_tipo: 'por_definir', daniel_debe: 0, pintuley_debe: 0, deuda_nota: null,
     notas: txt('notas') || null,
@@ -113,7 +115,7 @@ export default conSesion(async (req, res, u) => {
     };
 
     if (acc === 'reprogramar') {
-      if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
+      if (!puede(u, 'agenda')) return responder(res, 403, { error: 'No tienes permiso.' });
       if (antes.etapa !== 'aprobado') return responder(res, 400, { error: 'Solo se cambia la fecha de trabajos por hacer.' });
       const f = String(req.body?.fecha || ''), motivo = String(req.body?.motivo || ''), nota = String(req.body?.nota || '').trim() || null;
       if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });

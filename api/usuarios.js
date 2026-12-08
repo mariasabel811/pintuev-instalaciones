@@ -2,7 +2,7 @@
 import { sb, rpc, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
 
-const ROLES = ['registra', 'ingeniero', 'factura', 'admin'];
+const ROLES = ['registra', 'ingeniero', 'factura', 'admin', 'tecnico'];
 
 export default conSesion(async (req, res, u) => {
   if (!puede(u, 'usuarios')) return responder(res, 403, { error: 'Solo el administrador maneja usuarios.' });
