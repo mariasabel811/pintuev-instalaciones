@@ -35,8 +35,9 @@ async function api(path, opts = {}) {
 
 function salir() { localStorage.removeItem('tok'); localStorage.removeItem('usr'); S.token = null; S.usuario = null; render(); }
 
-async function cargar() {
-  try { S.datos = await api('/api/datos'); render(); }
+// auto = refresco automático: si la persona está escribiendo en un formulario, no se redibuja la pantalla.
+async function cargar(auto = false) {
+  try { S.datos = await api('/api/datos'); if (!(auto && S.sucio)) render(); }
   catch (e) { toast(e.message); }
 }
 
@@ -222,7 +223,7 @@ function vUsuarios() {
 }
 
 async function cargarUsuarios() {
-  try { S.usuarios = (await api('/api/usuarios')).usuarios; if (S.vista === 'usuarios') render(); }
+  try { S.usuarios = (await api('/api/usuarios')).usuarios; if (S.vista === 'usuarios' && !S.sucio) render(); }
   catch (e) { toast(e.message); }
 }
 
@@ -287,6 +288,7 @@ function actualizarCalc() {
 
 function render() {
   const app = $('#app');
+  S.sucio = false;
   if (!S.token) { app.innerHTML = vLogin(); return; }
   const v = { tablero: vTablero, nuevo: vForm, cuadres: vCuadres, historial: vHistorial, usuarios: vUsuarios }[S.vista] || vTablero;
   app.innerHTML = header() + v() + nav();
@@ -361,6 +363,7 @@ async function menuCuenta() {
 }
 
 document.addEventListener('input', e => {
+  if (e.target.closest('form') && !['fdesde', 'fhasta'].includes(e.target.id)) S.sucio = true;
   if (e.target.matches('[data-dinero]')) {
     const el = e.target, pos = el.value.length - el.selectionStart;
     el.value = fmtInput(el.value);
@@ -370,7 +373,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'fdesde') { S.filtro.desde = e.target.value; render(); }
   if (e.target.id === 'fhasta') { S.filtro.hasta = e.target.value; render(); }
 });
-document.addEventListener('change', e => { if (e.target.closest('#ftrabajo')) actualizarCalc(); });
+document.addEventListener('change', e => { if (e.target.closest('form') && !['fdesde', 'fhasta'].includes(e.target.id)) S.sucio = true; if (e.target.closest('#ftrabajo')) actualizarCalc(); });
 
 document.addEventListener('submit', async e => {
   e.preventDefault();
@@ -427,8 +430,9 @@ document.addEventListener('submit', async e => {
 });
 
 // Refresca cada 30 s para que todos vean lo mismo.
-setInterval(() => { if (S.token && document.visibilityState === 'visible' && S.vista !== 'nuevo') cargar(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (S.token && document.visibilityState === 'visible') cargar(); });
+// Si alguien está escribiendo en un formulario, se actualizan los datos pero no se borra lo escrito.
+setInterval(() => { if (S.token && document.visibilityState === 'visible' && S.vista !== 'nuevo') cargar(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (S.token && document.visibilityState === 'visible') cargar(true); });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 render();
