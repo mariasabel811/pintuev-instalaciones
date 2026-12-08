@@ -58,7 +58,9 @@ pre{white-space:pre-wrap;background:#000;border:1px solid var(--line);border-rad
 .calc b{color:var(--ver)}
 .alert{border-left:4px solid var(--warn);background:#141205;padding:10px 12px;border-radius:8px;margin:8px 0;font-size:14px}
 .err{color:var(--bad);font-size:14px;min-height:18px;margin:6px 0}
-.pago{display:grid;grid-template-columns:1.2fr 1fr auto;gap:8px;margin-bottom:8px}
+.pago{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:12px}
+.pago .quien{grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pago .quien .mut{margin-right:4px}
 .pago button{min-height:48px;padding:0 12px}
 .log{list-style:none;margin:0;padding:0}
 .log li{border-bottom:1px solid var(--line);padding:10px 0;font-size:14px}

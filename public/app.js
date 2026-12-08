@@ -227,22 +227,35 @@ async function cargarUsuarios() {
   catch (e) { toast(e.message); }
 }
 
+// Valores ya usados, del más reciente al más viejo, sin repetir (para sugerir y no volver a escribir).
+function usados(campo) {
+  const vistos = new Set(), out = [];
+  for (const t of S.datos?.trabajos || []) {
+    const v = String(t[campo] || '').trim(), k = v.toLowerCase();
+    if (v && !vistos.has(k)) { vistos.add(k); out.push(v); }
+  }
+  return out;
+}
+const lista = (id, campo) => `<datalist id="${id}">${usados(campo).map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+const QUIENES = ['Daniel', 'Pintuley', 'David'];
+const filaPago = (p = { monto: '', a: 'Daniel' }) => `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto value="${fmtInput(p.monto)}" placeholder="Monto">
+      <input type="hidden" data-pa value="${esc(p.a || 'Daniel')}">
+      <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button>
+      <div class="quien"><span class="mut small">Le pagaron a</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="pagoa" data-q="${q}" aria-pressed="${q === (p.a || 'Daniel')}">${q}</button>`).join('')}</div></div>`;
+
 function vForm() {
   const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
   const pagos = (t.pagos?.length ? t.pagos : [{ monto: '', a: 'Daniel' }]);
-  const opt = (v, sel) => `<option ${v === sel ? 'selected' : ''}>${v}</option>`;
   return `<div class="wrap"><h2>${S.editando ? `Corregir: ${esc(t.cliente)}` : 'Registrar instalación'}</h2>
   <form id="ftrabajo">
-    <label>Cliente<input name="cliente" value="${esc(t.cliente)}" required autocomplete="off"></label>
-    <label>Barrio y ciudad<input name="ubicacion" value="${esc(t.ubicacion)}" placeholder="Ej: Los Colores, Medellín" required></label>
+    <label>Cliente<input name="cliente" value="${esc(t.cliente)}" list="l-cliente" required autocomplete="off" placeholder="Escribe y elige"></label>
+    <label>Barrio y ciudad<input name="ubicacion" value="${esc(t.ubicacion)}" list="l-ubicacion" placeholder="Ej: Los Colores, Medellín" required autocomplete="off"></label>
     <label>Fecha<input type="date" name="fecha" value="${t.fecha}" required></label>
-    <label>Trabajo hecho<textarea name="trabajo" required>${esc(t.trabajo)}</textarea></label>
+    <label>Trabajo hecho<input name="trabajo" value="${esc(t.trabajo)}" list="l-trabajo" required autocomplete="off" placeholder="Escribe y elige, o escribe uno nuevo"></label>
     <label>Valor total cobrado<input name="valor_total" inputmode="numeric" data-dinero value="${fmtInput(t.valor_total)}" placeholder="$" required></label>
     <div class="mut small" style="margin-bottom:6px">Pagos recibidos (a quién entró cada uno)</div>
-    <div id="pagos">${pagos.map((p, i) => `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto value="${fmtInput(p.monto)}" placeholder="Monto">
-      <select data-pa>${opt('Daniel', p.a)}${opt('Pintuley', p.a)}${opt('David', p.a)}</select>
-      <button type="button" class="ghost" data-acc="quitarpago" data-i="${i}" aria-label="Quitar pago">✕</button></div>`).join('')}</div>
-    <button type="button" class="sm ghost" data-acc="agregarpago">+ Otro pago</button>
+    <div id="pagos">${pagos.map(p => filaPago(p)).join('')}</div>
+    <div class="row"><button type="button" class="sm pri" data-acc="pagocompleto">Pago completo</button><button type="button" class="sm ghost" data-acc="agregarpago">+ Otro pago</button></div>
     <label style="margin-top:12px">Saldo pendiente del cliente<input name="saldo_cliente" inputmode="numeric" data-dinero value="${fmtInput(t.saldo_cliente)}" placeholder="$0"></label>
     <div id="calc"></div>
     <div id="manual" hidden>
@@ -255,7 +268,7 @@ function vForm() {
     ${S.editando ? `<label>Motivo de la corrección<input name="motivo" placeholder="Ej: el valor era otro"></label>` : ''}
     <div class="err" id="ferr"></div>
     <div class="row"><button type="button" class="ghost" data-acc="cancelar">Cancelar</button><button class="pri">${S.editando ? 'Guardar corrección' : 'Guardar trabajo'}</button></div>
-  </form></div>`;
+  </form>${lista('l-cliente', 'cliente')}${lista('l-ubicacion', 'ubicacion')}${lista('l-trabajo', 'trabajo')}</div>`;
 }
 
 function leerForm() {
@@ -336,11 +349,21 @@ document.addEventListener('click', async e => {
     if (acc === 'editarusuario') { S.editUsuario = S.usuarios.find(x => x.nombre === el.dataset.nombre); render(); window.scrollTo(0, 0); }
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
     if (acc === 'cancelar') { S.editando = null; S.vista = 'tablero'; render(); }
-    if (acc === 'agregarpago') {
-      $('#pagos').insertAdjacentHTML('beforeend', `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto placeholder="Monto">
-        <select data-pa><option>Daniel</option><option>Pintuley</option><option>David</option></select>
-        <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button></div>`);
-      actualizarCalc();
+    if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
+    if (acc === 'pagoa') {
+      const fila = el.closest('.pago');
+      $('[data-pa]', fila).value = el.dataset.q;
+      fila.querySelectorAll('[data-acc=pagoa]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      S.sucio = true; actualizarCalc();
+    }
+    if (acc === 'pagocompleto') {
+      const f = $('#ftrabajo'), valor = digitos(f.valor_total.value);
+      if (!valor) { toast('Primero escribe el valor total.'); f.valor_total.focus(); return; }
+      const filas = [...f.querySelectorAll('.pago')];
+      const a = filas[0] ? $('[data-pa]', filas[0]).value : 'Daniel';
+      $('#pagos').innerHTML = filaPago({ monto: valor, a });
+      f.saldo_cliente.value = '';
+      S.sucio = true; actualizarCalc();
     }
     if (acc === 'quitarpago') { el.closest('.pago').remove(); actualizarCalc(); }
   } catch (err) { toast(err.message); el.disabled = false; }
@@ -368,6 +391,10 @@ document.addEventListener('input', e => {
     const el = e.target, pos = el.value.length - el.selectionStart;
     el.value = fmtInput(el.value);
     const p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p);
+  }
+  if (e.target.name === 'cliente' && e.target.closest('#ftrabajo')) {
+    const u = e.target.form.ubicacion, ant = (S.datos?.trabajos || []).find(t => t.cliente.trim().toLowerCase() === e.target.value.trim().toLowerCase());
+    if (ant && !u.value) u.value = ant.ubicacion;
   }
   if (e.target.closest('#ftrabajo')) actualizarCalc();
   if (e.target.id === 'fdesde') { S.filtro.desde = e.target.value; render(); }
