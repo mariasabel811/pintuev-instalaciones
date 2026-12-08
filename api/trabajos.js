@@ -1,6 +1,6 @@
 import { sb, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
-import { calcular, pesos } from '../lib/calc.js';
+import { calcular, pesos, pagoTxt } from '../lib/calc.js';
 
 const CAMPOS = ['fecha', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel',
   'pagos', 'saldo_cliente', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
@@ -51,7 +51,7 @@ function armarAprobado(b, txt, errores) {
   return { fila, errores };
 }
 
-const mostrar = (k, v) => k === 'pagos' ? (v || []).map(p => `${p.a} ${pesos(p.monto)}`).join(' + ')
+const mostrar = (k, v) => k === 'pagos' ? (v || []).map(pagoTxt).join(' + ')
   : DINERO.has(k) ? pesos(v) : k === 'etapa' ? (ETAPA[v] || v) : (v ?? '—');
 
 function diff(antes, despues) {
@@ -132,7 +132,8 @@ export default conSesion(async (req, res, u) => {
         if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
         const ya = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
         if (ya + monto > antes.valor_total) return responder(res, 400, { error: `Con este abono se pasa del valor cotizado (${pesos(antes.valor_total)}). Ya van ${pesos(ya)}.` });
-        pagos.push({ monto, a, fecha: f });
+        const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Banco', ref = String(req.body?.ref || '').trim().slice(0, 40);
+        pagos.push({ monto, a, fecha: f, forma, ...(forma === 'Banco' && ref ? { ref } : {}) });
         return cambiar({ pagos }, `registró abono de ${pesos(monto)} a ${a}`);
       }
       const i = Number(req.body?.i);

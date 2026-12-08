@@ -97,3 +97,5 @@ nav.tabs button.new .i{background:var(--ver);color:#03130a;border-radius:99px;wi
 .etapas .chip{flex:1 1 45%}
 .det button.x{min-height:28px;padding:0 8px;font-size:12px}
 .card.small{font-size:14px}
+.forma{grid-column:1/-1;display:grid;gap:6px}
+.pago{border-bottom:1px dashed var(--line);padding-bottom:12px}

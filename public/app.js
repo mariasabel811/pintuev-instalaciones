@@ -1,4 +1,4 @@
-import { calcular, pesos, fechaCO, resumen } from './calc.js';
+import { calcular, pesos, fechaCO, resumen, pagoTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -134,7 +134,7 @@ const MOTIVOS = ['Cliente', 'Daniel', 'David', 'Materiales', 'Clima', 'Otro'];
 const reprog = t => (S.datos?.reprogramaciones || []).filter(r => r.trabajo_id === t.id);
 const abonado = t => (t.pagos || []).reduce((s, p) => s + Number(p.monto || 0), 0);
 const abonadoTxt = t => abonado(t) ? `<span class="tag ${abonado(t) >= t.valor_total ? 'v' : 'b'}">Abonado ${pesos(abonado(t))} de ${pesos(t.valor_total)}</span>` : '<span class="tag m">Sin abonos</span>';
-const chipsQuien = (sel = 'Daniel') => `<input type="hidden" name="a" value="${sel}"><div class="quien"><span class="mut small">Le entró a</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="elegir" data-campo="a" data-q="${q}" aria-pressed="${q === sel}">${q}</button>`).join('')}</div>`;
+const chipsQuien = (sel = 'Daniel') => `<input type="hidden" name="a" value="${sel}"><div class="quien"><span class="mut small">¿Quién lo recibió?</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="elegir" data-campo="a" data-q="${q}" aria-pressed="${q === sel}">${q}</button>`).join('')}</div>`;
 
 function porHacerHtml() {
   const ph = S.datos.trabajos.filter(t => t.etapa === 'aprobado').sort((a, b) => a.fecha.localeCompare(b.fecha));
@@ -147,7 +147,7 @@ function accionesEtapa(t) {
   if (t.etapa === 'aprobado') return `
     ${puede('registrar') ? `<button class="sm pri" data-acc="instalar" data-id="${id}">⚡ Ya se instaló (50%)</button>` : ''}
     ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="abono" data-id="${id}"><label>+ Abono (lo que falta: ${pesos(Math.max(0, t.valor_total - abonado(t)))})<input name="monto" inputmode="numeric" data-dinero placeholder="$" required></label>
-      ${chipsQuien()}<label>Fecha del abono<input type="date" name="fecha" value="${hoy()}" required></label>
+      ${chipsQuien()}${formaHtml()}<label>Fecha del abono<input type="date" name="fecha" value="${hoy()}" required></label>
       <button class="sm">Guardar abono</button></form>` : ''}
     ${puede('registrar') ? `<form class="paso" id="fpaso2" data-paso="reprogramar" data-id="${id}"><label>Cambiar la fecha en que toca ir<input type="date" name="fecha" value="${t.fecha}" required></label>
       <input type="hidden" name="motivo" value=""><div class="quien"><span class="mut small">¿Por qué?</span>${MOTIVOS.map(m => `<button type="button" class="chip" data-acc="elegir" data-campo="motivo" data-q="${m}" aria-pressed="false">${m}</button>`).join('')}</div>
@@ -187,9 +187,9 @@ function cardTrabajo(t) {
         <tr><td>${t.etapa === 'aprobado' ? 'Valor cotizado' : 'Valor total'}</td><td class="num">${pesos(t.valor_total)}</td></tr>
         <tr><td>Utilidad Pintuley (${t.pct_utilidad}%)</td><td class="num">${pesos(t.utilidad)}</td></tr>
         <tr><td>Parte de Daniel</td><td class="num">${pesos(t.parte_daniel)}</td></tr>
-        <tr><td>${t.etapa === 'aprobado' ? 'Abonos' : 'Pagos'}</td><td>${(t.pagos || []).map((p, i) => `${esc(p.a)} ${pesos(p.monto)}${p.fecha ? ` <span class="mut">(${fechaCO(p.fecha)})</span>` : ''}${t.etapa === 'aprobado' && puede('registrar') ? ` <button class="sm ghost x" data-acc="quitarabono" data-id="${t.id}" data-i="${i}" aria-label="Quitar abono">✕</button>` : ''}`).join('<br>') || '—'}</td></tr>
+        <tr><td>${t.etapa === 'aprobado' ? 'Abonos' : 'Pagos'}</td><td>${(t.pagos || []).map((p, i) => `${esc(pagoTxt(p))}${p.fecha ? ` <span class="mut">· ${fechaCO(p.fecha)}</span>` : ''}${t.etapa === 'aprobado' && puede('registrar') ? ` <button class="sm ghost x" data-acc="quitarabono" data-id="${t.id}" data-i="${i}" aria-label="Quitar abono">✕</button>` : ''}`).join('<br>') || '—'}</td></tr>
         ${reprog(t).length ? `<tr><td>Cambios de fecha</td><td>${reprog(t).map(r => `${fechaCO(r.fecha_antes)} → ${fechaCO(r.fecha_nueva)} · <b>${esc(r.motivo)}</b>${r.nota ? ` (${esc(r.nota)})` : ''} · ${esc(r.usuario)}`).join('<br>')}</td></tr>` : ''}
-        <tr><td>Saldo del cliente</td><td class="num">${pesos(t.saldo_cliente)}</td></tr>
+        ${t.etapa === 'aprobado' ? `<tr><td>Falta por pagar</td><td class="num">${pesos(Math.max(0, t.valor_total - abonado(t)))}</td></tr>` : `<tr><td>Saldo del cliente</td><td class="num">${pesos(t.saldo_cliente)}</td></tr>`}
         ${t.deuda_nota ? `<tr><td>Nota de deuda</td><td>${esc(t.deuda_nota)}</td></tr>` : ''}
         ${t.notas ? `<tr><td>Notas</td><td>${esc(t.notas)}</td></tr>` : ''}
         ${t.fecha_programada && t.etapa !== 'aprobado' ? `<tr><td>Fecha programada</td><td>${fechaCO(t.fecha_programada)}</td></tr>` : ''}
@@ -324,7 +324,14 @@ const QUIENES = ['Daniel', 'Pintuley', 'David'];
 const filaPago = (p = { monto: '', a: 'Daniel' }) => `<div class="pago"><input inputmode="numeric" data-dinero data-pmonto value="${fmtInput(p.monto)}" placeholder="Monto">
       <input type="hidden" data-pa value="${esc(p.a || 'Daniel')}"><input type="hidden" data-pfecha value="${esc(p.fecha || '')}">
       <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button>
-      <div class="quien"><span class="mut small">Le pagaron a</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="pagoa" data-q="${q}" aria-pressed="${q === (p.a || 'Daniel')}">${q}</button>`).join('')}</div></div>`;
+      <div class="quien"><span class="mut small">¿Quién lo recibió?</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="pagoa" data-q="${q}" aria-pressed="${q === (p.a || 'Daniel')}">${q}</button>`).join('')}</div>
+      ${formaHtml(p.forma, p.ref)}</div>`;
+// Efectivo o banco; si es banco, la referencia. Sirve en pagos y abonos.
+function formaHtml(forma = 'Banco', ref = '') {
+  return `<div class="forma"><input type="hidden" data-pforma name="forma" value="${esc(forma)}">
+    <div class="quien"><span class="mut small">¿Cómo pagó?</span>${['Banco', 'Efectivo'].map(x => `<button type="button" class="chip" data-acc="forma" data-q="${x}" aria-pressed="${x === forma}">${x === 'Banco' ? '🏦 Banco' : '💵 Efectivo'}</button>`).join('')}</div>
+    <input data-pref name="ref" value="${esc(ref)}" placeholder="Referencia de la transferencia" autocomplete="off" ${forma === 'Banco' ? '' : 'hidden'}></div>`;
+}
 
 function vForm() {
   const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
@@ -369,7 +376,7 @@ function vForm() {
 
 function leerForm() {
   const f = $('#ftrabajo'), v = n => f.elements[n]?.value ?? '';
-  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value, fecha: $('[data-pfecha]', r)?.value || undefined }))
+  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value, fecha: $('[data-pfecha]', r)?.value || undefined, forma: $('[data-pforma]', r)?.value, ref: $('[data-pref]', r)?.value }))
     .filter(p => p.monto > 0);
   const md = v('m_daniel'), mp = v('m_pintuley');
   return {
@@ -460,6 +467,14 @@ document.addEventListener('click', async e => {
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
     if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); }
     if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
+    if (acc === 'forma') {
+      const box = el.closest('.forma');
+      $('[data-pforma]', box).value = el.dataset.q;
+      box.querySelectorAll('[data-acc=forma]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      $('[data-pref]', box).hidden = el.dataset.q !== 'Banco';
+      if (el.dataset.q === 'Banco') $('[data-pref]', box).focus();
+      S.sucio = true;
+    }
     if (acc === 'elegir') {
       const f = el.closest('form'); f.elements[el.dataset.campo].value = el.dataset.q;
       f.querySelectorAll(`[data-acc=elegir][data-campo=${el.dataset.campo}]`).forEach(b => b.setAttribute('aria-pressed', b === el));
@@ -597,7 +612,7 @@ document.addEventListener('submit', async e => {
       if (paso === 'reprogramar' && !f.elements.motivo.value) return toast('Toca por qué se cambia la fecha.');
       btn.disabled = true;
       const body = { accion: paso };
-      for (const k of ['fecha', 'factura_num', 'motivo', 'nota', 'a']) if (f.elements[k]) body[k] = f.elements[k].value;
+      for (const k of ['fecha', 'factura_num', 'motivo', 'nota', 'a', 'forma', 'ref']) if (f.elements[k]) body[k] = f.elements[k].value;
       if (f.elements.monto) body.monto = digitos(f.elements.monto.value);
       await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body });
       S.abierto = id; await cargar();
