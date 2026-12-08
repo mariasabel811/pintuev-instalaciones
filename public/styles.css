@@ -87,3 +87,11 @@ nav.tabs button.new .i{background:var(--ver);color:#03130a;border-radius:99px;wi
 .tipos{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chip.nuevo{border-style:dashed;color:var(--mut)}
 .tipo .l1{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.bat{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;border:1px solid var(--line);margin-right:6px}
+.bat .cel{position:relative;width:22px;height:10px;border:1.5px solid currentColor;border-radius:3px;display:inline-block}
+.bat .cel::after{content:"";position:absolute;right:-4px;top:2px;width:2px;height:4px;background:currentColor;border-radius:1px}
+.bat .cel span{display:block;height:100%;background:currentColor}
+.bat.p25{color:var(--mut)}.bat.p50{color:var(--warn)}.bat.p75{color:var(--blu)}.bat.p100{color:var(--ver);box-shadow:var(--glowV)}
+.pasos{margin:12px 0;display:grid;gap:10px}.pasos form.paso{display:grid;gap:6px}.pasos form.paso label{margin:0}
+.atras{color:var(--bad)}
+.etapas .chip{flex:1 1 45%}
