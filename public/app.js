@@ -1,4 +1,4 @@
-import { calcular, pesos, fechaCO, resumen, pagoTxt } from './calc.js';
+import { calcular, pesos, fechaCO, resumen, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -185,7 +185,7 @@ function cardTrabajo(t) {
       <table>
         <tr><td>Trabajo</td><td>${esc([t.tipo, t.trabajo].filter(Boolean).join(' – ') || '—')}</td></tr>
         <tr><td>${t.etapa === 'aprobado' ? 'Valor cotizado' : 'Valor total'}</td><td class="num">${pesos(t.valor_total)}</td></tr>
-        <tr><td>Utilidad Pintuley (${t.pct_utilidad}%)</td><td class="num">${pesos(t.utilidad)}</td></tr>
+        <tr><td>Utilidad Pintuley (${t.utilidad_manual ? 'manual' : t.pct_utilidad + '%'})</td><td class="num">${pesos(t.utilidad)}</td></tr>
         <tr><td>Parte de Daniel</td><td class="num">${pesos(t.parte_daniel)}</td></tr>
         <tr><td>${t.etapa === 'aprobado' ? 'Abonos' : 'Pagos'}</td><td>${(t.pagos || []).map((p, i) => `${esc(pagoTxt(p))}${p.fecha ? ` <span class="mut">· ${fechaCO(p.fecha)}</span>` : ''}${t.etapa === 'aprobado' && puede('registrar') ? ` <button class="sm ghost x" data-acc="quitarabono" data-id="${t.id}" data-i="${i}" aria-label="Quitar abono">✕</button>` : ''}`).join('<br>') || '—'}</td></tr>
         ${reprog(t).length ? `<tr><td>Cambios de fecha</td><td>${reprog(t).map(r => `${fechaCO(r.fecha_antes)} → ${fechaCO(r.fecha_nueva)} · <b>${esc(r.motivo)}</b>${r.nota ? ` (${esc(r.nota)})` : ''} · ${esc(r.usuario)}`).join('<br>')}</td></tr>` : ''}
@@ -354,6 +354,12 @@ function vForm() {
       <button type="button" class="chip nuevo" data-acc="nuevotipo">+ Nuevo tipo</button></div>
     <label>Detalle (opcional)<input name="trabajo" value="${esc(t.trabajo)}" list="l-trabajo" autocomplete="off" placeholder="Ej: toma 14-50, manguera 10 m"></label>
     <label><span id="lvalor">${aprob ? 'Valor cotizado' : 'Valor total cobrado'}</span><input name="valor_total" inputmode="numeric" data-dinero value="${fmtInput(t.valor_total)}" placeholder="$" required></label>
+    <input type="hidden" name="util" value="${t.utilidad_manual ? 'manual' : 'normal'}">
+    <div class="quien"><span class="mut small">Utilidad</span>
+      <button type="button" class="chip" data-acc="util" data-q="normal" aria-pressed="${!t.utilidad_manual}">Normal (15% / 10%)</button>
+      <button type="button" class="chip" data-acc="util" data-q="manual" aria-pressed="${!!t.utilidad_manual}">Manual</button></div>
+    <label id="utilman" ${t.utilidad_manual ? '' : 'hidden'}>¿Cuánto se le paga a Daniel?<input name="parte_daniel_m" inputmode="numeric" data-dinero value="${t.utilidad_manual ? fmtInput(t.parte_daniel) : ''}" placeholder="$"></label>
+    <div id="utilinfo" class="mut small" style="margin:-4px 0 12px"></div>
     <div id="seccionpagos" ${aprob ? 'hidden' : ''}>
     <div class="mut small" style="margin-bottom:6px">Pagos recibidos (a quién entró cada uno)</div>
     <div id="pagos">${pagos.map(p => filaPago(p)).join('')}</div>
@@ -384,6 +390,7 @@ function leerForm() {
     valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')),
     deuda_manual: (md || mp) ? { daniel_debe: digitos(md), pintuley_debe: digitos(mp) } : null,
     deuda_nota: v('deuda_nota'), notas: v('notas'), motivo: v('motivo'),
+    parte_daniel_manual: v('util') === 'manual' && v('parte_daniel_m').trim() ? digitos(v('parte_daniel_m')) : null,
   };
 }
 
@@ -392,11 +399,15 @@ function actualizarCalc() {
   const d = leerForm(), c = calcular(d);
   const manual = !!d.pagos.length && c.deuda_tipo !== 'auto' || d.saldo_cliente > 0;
   $('#manual').hidden = !manual;
+  const esMan = f.elements.util?.value === 'manual';
+  $('#utilinfo').innerHTML = !c.valor_total ? '' : esMan && d.parte_daniel_manual === null ? 'Escribe cuánto se le paga a Daniel.'
+    : c.utilidad < 0 || c.parte_daniel > c.valor_total ? '<span style="color:var(--bad)">Lo de Daniel no puede ser más que el valor total.</span>'
+    : `Utilidad Pintuley: <b>${esc(utilTxt(c))}</b> · Daniel: <b>${pesos(c.parte_daniel)}</b>`;
   if (!c.valor_total) { $('#calc').innerHTML = ''; return; }
   let deuda = c.deuda_tipo === 'por_definir' ? '<span style="color:var(--warn)">Por definir con David</span>'
     : [c.daniel_debe ? `Daniel debe ${pesos(c.daniel_debe)}` : '', c.pintuley_debe ? `Pintuley debe ${pesos(c.pintuley_debe)}` : ''].filter(Boolean).join(' / ') || 'Ninguna';
   $('#calc').innerHTML = `<div class="calc">
-    <div><span>Utilidad Pintuley (${c.pct_utilidad}%)</span><b class="num">${pesos(c.utilidad)}</b></div>
+    <div><span>Utilidad Pintuley (${c.utilidad_manual ? 'manual' : c.pct_utilidad + '%'})</span><b class="num">${pesos(c.utilidad)}</b></div>
     <div><span>Parte de Daniel</span><b class="num">${pesos(c.parte_daniel)}</b></div>
     <div><span>Deuda</span><b>${deuda}</b></div>
     ${c.errores.length && d.pagos.length ? `<div style="color:var(--bad);font-size:13px;display:block">${esc(c.errores.join(' '))}</div>` : ''}</div>`;
@@ -474,6 +485,13 @@ document.addEventListener('click', async e => {
       $('[data-pref]', box).hidden = el.dataset.q !== 'Banco';
       if (el.dataset.q === 'Banco') $('[data-pref]', box).focus();
       S.sucio = true;
+    }
+    if (acc === 'util') {
+      const f = el.closest('form'), man = el.dataset.q === 'manual';
+      f.util.value = el.dataset.q;
+      f.querySelectorAll('[data-acc=util]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      $('#utilman').hidden = !man; if (man) f.parte_daniel_m.focus();
+      S.sucio = true; actualizarCalc();
     }
     if (acc === 'elegir') {
       const f = el.closest('form'); f.elements[el.dataset.campo].value = el.dataset.q;
@@ -589,6 +607,7 @@ document.addEventListener('submit', async e => {
   if (f.id === 'ftrabajo') {
     const d = leerForm(), err = $('#ferr');
     if (!d.tipo) { err.textContent = 'Toca el tipo de trabajo.'; return; }
+    if (f.util.value === 'manual' && d.parte_daniel_manual === null) { err.textContent = 'Escribe cuánto se le paga a Daniel (o elige utilidad Normal).'; return; }
     if (d.etapa !== 'aprobado' && !d.pagos.length && !d.saldo_cliente) { err.textContent = 'Agrega al menos un pago o el saldo pendiente.'; return; }
     try {
       btn.disabled = true; err.textContent = '';

@@ -16,16 +16,27 @@ export function lado(a) {
  */
 export function calcular(t) {
   const total = Math.round(Number(t.valor_total) || 0);
-  const pct = pctUtilidad(total);
-  const utilidad = Math.round((total * pct) / 100);
-  const parte_daniel = total - utilidad;
+  // Utilidad manual: se escribe cuánto se le paga a Daniel y la utilidad es la diferencia.
+  const pdm = t.parte_daniel_manual;
+  const utilidad_manual = pdm !== null && pdm !== undefined && pdm !== '';
+  const errores = [];
+  let pct, utilidad, parte_daniel;
+  if (utilidad_manual) {
+    parte_daniel = Math.round(Number(pdm) || 0);
+    utilidad = total - parte_daniel;
+    pct = total > 0 ? Math.round((utilidad * 100) / total) : 0;
+    if (parte_daniel < 0 || parte_daniel > total) errores.push('Lo que se le paga a Daniel no puede ser más que el valor total.');
+  } else {
+    pct = pctUtilidad(total);
+    utilidad = Math.round((total * pct) / 100);
+    parte_daniel = total - utilidad;
+  }
   const pagos = (t.pagos || []).map(p => ({ monto: Math.round(Number(p.monto) || 0), a: p.a, ...(/^\d{4}-\d{2}-\d{2}$/.test(p.fecha || '') ? { fecha: p.fecha } : {}),
     ...(p.forma === 'Efectivo' || p.forma === 'Banco' ? { forma: p.forma } : {}), ...(p.forma === 'Banco' && String(p.ref || '').trim() ? { ref: String(p.ref).trim().slice(0, 40) } : {}) }));
   const saldo = Math.round(Number(t.saldo_cliente) || 0);
   const pagado = pagos.reduce((s, p) => s + p.monto, 0);
   const lados = new Set(pagos.map(p => lado(p.a)));
 
-  const errores = [];
   if (total <= 0) errores.push('El valor total debe ser mayor que cero.');
   if (pagos.some(p => p.monto <= 0)) errores.push('Cada pago debe tener un monto mayor que cero.');
   if (pagado + saldo !== total) {
@@ -44,8 +55,13 @@ export function calcular(t) {
   } else {
     deuda_tipo = 'por_definir';
   }
-  return { valor_total: total, pct_utilidad: pct, utilidad, parte_daniel, pagos, saldo_cliente: saldo,
+  return { valor_total: total, pct_utilidad: pct, utilidad, parte_daniel, utilidad_manual, pagos, saldo_cliente: saldo,
            daniel_debe, pintuley_debe, deuda_tipo, errores };
+}
+
+// "10% ($300.000)" o "$300.000 (manual)"
+export function utilTxt(t) {
+  return t.utilidad_manual ? `${pesos(t.utilidad)} (manual)` : `${t.pct_utilidad}% (${pesos(t.utilidad)})`;
 }
 
 export function pesos(n) {
@@ -95,7 +111,7 @@ export function resumen(t) {
     `Fecha: ${fechaCO(t.fecha)}`,
     `Trabajo: ${[t.tipo, t.trabajo].filter(Boolean).join(' – ')}`,
     `Valor total: ${pesos(t.valor_total)}`,
-    `Utilidad Pintuley: ${t.pct_utilidad}% (${pesos(t.utilidad)})`,
+    `Utilidad Pintuley: ${utilTxt(t)}`,
     `Hizo: Daniel (ingeniero)`,
     `Pago recibido por: ${pagosTxt}`,
     `Saldo del cliente: ${pesos(t.saldo_cliente)}`,

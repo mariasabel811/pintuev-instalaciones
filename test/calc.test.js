@@ -30,3 +30,17 @@ test('valida suma', () => {
   assert.ok(calcular({ valor_total: 2000000, pagos: [{ monto: 1000000, a: 'Daniel' }] }).errores.length);
 });
 test('formato pesos', () => { assert.equal(pesos(1500000), '$1.500.000'); assert.equal(pesos(-810000), '-$810.000'); });
+
+test('utilidad manual: la diferencia entre el valor y lo de Daniel', () => {
+  const c = calcular({ valor_total: 2000000, pagos: [{ monto: 2000000, a: 'Pintuley' }], saldo_cliente: 0, parte_daniel_manual: 1700000 });
+  assert.equal(c.utilidad_manual, true);
+  assert.equal(c.utilidad, 300000);
+  assert.equal(c.parte_daniel, 1700000);
+  assert.equal(c.pintuley_debe, 1700000);
+  assert.equal(c.errores.length, 0);
+  const d = calcular({ valor_total: 2000000, pagos: [{ monto: 2000000, a: 'Daniel' }], saldo_cliente: 0, parte_daniel_manual: 1700000 });
+  assert.equal(d.daniel_debe, 300000);
+  const e = calcular({ valor_total: 1000, pagos: [{ monto: 1000, a: 'Daniel' }], saldo_cliente: 0, parte_daniel_manual: 2000 });
+  assert.ok(e.errores.length);
+  assert.equal(calcular({ valor_total: 1000000, pagos: [], saldo_cliente: 1000000 }).utilidad_manual, false);
+});
