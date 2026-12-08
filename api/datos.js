@@ -3,10 +3,12 @@ import { sb } from '../lib/db.js';
 import { conSesion, responder } from '../lib/auth.js';
 
 export default conSesion(async (req, res, u) => {
-  const [trabajos, cuadres, historial] = await Promise.all([
+  const [trabajos, cuadres, historial, tipos, reprogramaciones] = await Promise.all([
     sb('trabajos?borrado=eq.false&order=fecha.desc,id.desc'),
     sb('cuadres?borrado=eq.false&order=fecha.desc,id.desc'),
     sb('historial?order=fecha.desc&limit=200'),
+    sb('tipos_trabajo?order=nombre.asc'),
+    sb('reprogramaciones?order=creado_en.desc'),
   ]);
-  responder(res, 200, { usuario: u, trabajos, cuadres, historial });
+  responder(res, 200, { usuario: u, trabajos, cuadres, historial, tipos, reprogramaciones });
 });

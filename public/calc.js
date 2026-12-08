@@ -19,7 +19,8 @@ export function calcular(t) {
   const pct = pctUtilidad(total);
   const utilidad = Math.round((total * pct) / 100);
   const parte_daniel = total - utilidad;
-  const pagos = (t.pagos || []).map(p => ({ monto: Math.round(Number(p.monto) || 0), a: p.a }));
+  const pagos = (t.pagos || []).map(p => ({ monto: Math.round(Number(p.monto) || 0), a: p.a, ...(/^\d{4}-\d{2}-\d{2}$/.test(p.fecha || '') ? { fecha: p.fecha } : {}),
+    ...(p.forma === 'Efectivo' || p.forma === 'Banco' ? { forma: p.forma } : {}), ...(p.forma === 'Banco' && String(p.ref || '').trim() ? { ref: String(p.ref).trim().slice(0, 40) } : {}) }));
   const saldo = Math.round(Number(t.saldo_cliente) || 0);
   const pagado = pagos.reduce((s, p) => s + p.monto, 0);
   const lados = new Set(pagos.map(p => lado(p.a)));
@@ -59,11 +60,28 @@ export function fechaCO(iso) {
   return `${d}/${m}/${y}`;
 }
 
+// Cómo se pagó: "Daniel $500.000 (Banco, ref 1234)".
+export function pagoTxt(p) {
+  const extra = [p.forma, p.ref ? `ref ${p.ref}` : ''].filter(Boolean).join(', ');
+  return `${p.a} ${pesos(p.monto)}${extra ? ` (${extra})` : ''}`;
+}
+
 export function resumen(t) {
   const pagos = (t.pagos || []);
-  const pagoTxt = pagos.length === 1 && t.saldo_cliente === 0
-    ? pagos[0].a
-    : pagos.map(p => `${p.a} ${pesos(p.monto)}`).join(' + ') || 'Sin pagos aún';
+  if (t.etapa === 'aprobado') {
+    const abonado = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
+    return [
+      `Por hacer – ${t.cliente} (${t.ubicacion})`,
+      `Toca ir: ${fechaCO(t.fecha)}`,
+      `Trabajo: ${[t.tipo, t.trabajo].filter(Boolean).join(' – ')}`,
+      `Valor cotizado: ${pesos(t.valor_total)}`,
+      `Abonos: ${pagos.map(pagoTxt).join(' + ') || 'ninguno'}`,
+      `Falta por pagar: ${pesos(Math.max(0, t.valor_total - abonado))}`,
+    ].join('\n');
+  }
+  const pagosTxt = pagos.length === 1 && t.saldo_cliente === 0
+    ? pagoTxt(pagos[0])
+    : pagos.map(pagoTxt).join(' + ') || 'Sin pagos aún';
   let deuda;
   if (t.deuda_tipo === 'por_definir') deuda = 'Por definir con David';
   else {
@@ -75,11 +93,11 @@ export function resumen(t) {
   return [
     `Instalación – ${t.cliente} (${t.ubicacion})`,
     `Fecha: ${fechaCO(t.fecha)}`,
-    `Trabajo: ${t.trabajo}`,
+    `Trabajo: ${[t.tipo, t.trabajo].filter(Boolean).join(' – ')}`,
     `Valor total: ${pesos(t.valor_total)}`,
     `Utilidad Pintuley: ${t.pct_utilidad}% (${pesos(t.utilidad)})`,
     `Hizo: Daniel (ingeniero)`,
-    `Pago recibido por: ${pagoTxt}`,
+    `Pago recibido por: ${pagosTxt}`,
     `Saldo del cliente: ${pesos(t.saldo_cliente)}`,
     `Deuda generada: ${deuda}`,
     `Notas: ${t.notas || '—'}`,

@@ -10,7 +10,7 @@ h2{font-size:20px;margin:22px 0 10px}
 .wrap{max-width:720px;margin:0 auto;padding:0 16px}
 header.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 10px;max-width:720px;margin:0 auto}
 .brand{display:flex;align-items:center;gap:8px;font-weight:800}
-.brand img{width:28px;height:28px}
+.brand img{width:32px;height:32px;border-radius:50%}
 .me{font-size:14px;color:var(--mut)}
 button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
 input,select,textarea{width:100%;background:#000;border:1.5px solid var(--line);border-radius:10px;padding:11px 12px;min-height:48px}
@@ -58,7 +58,9 @@ pre{white-space:pre-wrap;background:#000;border:1px solid var(--line);border-rad
 .calc b{color:var(--ver)}
 .alert{border-left:4px solid var(--warn);background:#141205;padding:10px 12px;border-radius:8px;margin:8px 0;font-size:14px}
 .err{color:var(--bad);font-size:14px;min-height:18px;margin:6px 0}
-.pago{display:grid;grid-template-columns:1.2fr 1fr auto;gap:8px;margin-bottom:8px}
+.pago{display:grid;grid-template-columns:1fr auto;gap:8px;margin-bottom:12px}
+.pago .quien{grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pago .quien .mut{margin-right:4px}
 .pago button{min-height:48px;padding:0 12px}
 .log{list-style:none;margin:0;padding:0}
 .log li{border-bottom:1px solid var(--line);padding:10px 0;font-size:14px}
@@ -73,7 +75,7 @@ nav.tabs button[aria-current=page]{color:var(--ver);text-shadow:var(--glowV)}
 nav.tabs button.new .i{background:var(--ver);color:#03130a;border-radius:99px;width:34px;height:34px;display:grid;place-items:center;box-shadow:var(--glowV);text-shadow:none}
 .login{min-height:100vh;display:grid;place-items:center;padding:24px}
 .login .box{width:100%;max-width:360px;text-align:center}
-.login img{width:72px;height:72px;filter:drop-shadow(0 0 16px rgba(57,255,136,.6))}
+.login img{width:110px;height:110px;border-radius:50%}
 .login h1{font-size:28px;margin:12px 0 4px}
 .who{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:20px 0}
 .who button[aria-pressed=true]{background:var(--blu);color:#001318;box-shadow:var(--glowB)}
@@ -81,3 +83,19 @@ nav.tabs button.new .i{background:var(--ver);color:#03130a;border-radius:99px;wi
 .toast{position:fixed;left:16px;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;background:#000;border:1px solid var(--ver);box-shadow:var(--glowV);padding:12px 16px;border-radius:12px;z-index:9;font-size:15px}
 .mut{color:var(--mut)}.small{font-size:13px}
 @media (min-width:640px){.kpis .v{font-size:20px}}
+
+.tipos{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chip.nuevo{border-style:dashed;color:var(--mut)}
+.tipo .l1{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.bat{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;border:1px solid var(--line);margin-right:6px}
+.bat .cel{position:relative;width:22px;height:10px;border:1.5px solid currentColor;border-radius:3px;display:inline-block}
+.bat .cel::after{content:"";position:absolute;right:-4px;top:2px;width:2px;height:4px;background:currentColor;border-radius:1px}
+.bat .cel span{display:block;height:100%;background:currentColor}
+.bat.p25{color:var(--mut)}.bat.p50{color:var(--warn)}.bat.p75{color:var(--blu)}.bat.p100{color:var(--ver);box-shadow:var(--glowV)}
+.pasos{margin:12px 0;display:grid;gap:10px}.pasos form.paso{display:grid;gap:6px}.pasos form.paso label{margin:0}
+.atras{color:var(--bad)}
+.etapas .chip{flex:1 1 45%}
+.det button.x{min-height:28px;padding:0 8px;font-size:12px}
+.card.small{font-size:14px}
+.forma{grid-column:1/-1;display:grid;gap:6px}
+.pago{border-bottom:1px dashed var(--line);padding-bottom:12px}
