@@ -72,7 +72,7 @@ function cuentas() {
 /* ---------- VISTAS ---------- */
 function vLogin() {
   return `<div class="login"><form class="box" id="flogin">
-    <img src="/icon.svg" alt="">
+    <img src="/logo.png" alt="Pintu EV" class="logo">
     <h1>Instalaciones EV</h1><div class="mut">Pintuley · registro de mano de obra</div>
     <label style="margin-top:22px">Celular<input id="cel" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="300 000 0000" value="${esc(localStorage.getItem('cel') || '')}" required></label>
     <label>Clave (6 números)<input class="pin" id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" pattern="[0-9]{6}" required></label>
@@ -86,7 +86,7 @@ function nav() {
 }
 
 function header() {
-  return `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Pintu EV</div>
+  return `<header class="top"><div class="brand"><img src="/logo.png" alt="Pintu EV" class="logo">Pintu EV</div>
     <div class="me">${esc(S.usuario.nombre)} · <button class="sm ghost" data-acc="menu">Cuenta</button></div></header>`;
 }
 
