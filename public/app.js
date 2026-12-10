@@ -1,4 +1,4 @@
-import { calcular, pesos, fechaCO, resumen, pagoTxt, utilTxt } from './calc.js';
+import { calcular, calcularMov, sumarDias, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,6 +12,7 @@ const S = {
   token: localStorage.getItem('tok'),
   usuario: JSON.parse(localStorage.getItem('usr') || 'null'),
   vista: 'tablero', agMes: 0, agDia: null, cierre: null, plazo: null, etapaForm: 'instalado', indMes: 0, instalar: false, datos: null, usuarios: null, editUsuario: null, abierto: null, editando: null,
+  regTipo: 'instalacion', editMov: null, abiertoMov: null,
   filtro: { modo: 'todo', desde: '', hasta: '' },
 };
 const puede = a => S.usuario && PUEDE[a].includes(S.usuario.rol);
@@ -56,12 +57,16 @@ function enRango(fecha) { const [a, b] = rango(); return fecha >= a && fecha <= 
 function cuentas() {
   const tr = S.datos.trabajos.filter(t => t.etapa !== 'aprobado' && enRango(t.fecha));
   const cu = S.datos.cuadres.filter(c => enRango(c.fecha));
+  const mv = (S.datos.movimientos || []).filter(m => enRango(m.fecha));
   const sum = (arr, k) => arr.reduce((s, x) => s + Number(x[k] || 0), 0);
-  const danielDebe = sum(tr, 'daniel_debe'), pintuleyDebe = sum(tr, 'pintuley_debe');
+  const danielDebe = sum(tr, 'daniel_debe') + sum(mv, 'daniel_debe'), pintuleyDebe = sum(tr, 'pintuley_debe') + sum(mv, 'pintuley_debe');
+  const ventas = mv.filter(m => m.tipo === 'venta'), gastos = mv.filter(m => m.tipo === 'gasto');
   const pagoDaniel = sum(cu.filter(c => c.quien_paga === 'Daniel'), 'monto');
   const pagoPintuley = sum(cu.filter(c => c.quien_paga === 'Pintuley'), 'monto');
   return {
-    tr, cu, total: sum(tr, 'valor_total'), utilidad: sum(tr, 'utilidad'), parte: sum(tr, 'parte_daniel'),
+    tr, cu, mv, ventas, gastos, total: sum(tr, 'valor_total'),
+    utilVentas: sum(ventas, 'utilidad') - sum(ventas, 'util_daniel'), totalGastos: sum(gastos, 'costo'),
+    movDaniel: sum(mv, 'daniel_debe'), movPintuley: sum(mv, 'pintuley_debe'), utilidad: sum(tr, 'utilidad'), parte: sum(tr, 'parte_daniel'),
     danielDebe, pintuleyDebe, pagoDaniel, pagoPintuley,
     neto: danielDebe - pintuleyDebe - pagoDaniel + pagoPintuley,
     porDefinir: tr.filter(t => t.deuda_tipo === 'por_definir'),
@@ -106,7 +111,7 @@ function vTablero() {
     <div class="lab">Saldo neto con Daniel${S.filtro.modo === 'todo' ? '' : ' (periodo filtrado)'}</div>
     <div class="big num ${k.neto < 0 ? 'neg' : ''}">${pesos(Math.abs(k.neto))}</div>
     <div class="dir">${quien}</div>
-    <div class="sub">Daniel debe por trabajos ${pesos(k.danielDebe)} · Pintuley debe por trabajos ${pesos(k.pintuleyDebe)}
+    <div class="sub">Daniel debe ${pesos(k.danielDebe)} · Pintuley debe ${pesos(k.pintuleyDebe)}${k.mv.length ? `<br>De eso, por compras y gastos: Daniel ${pesos(k.movDaniel)} · Pintuley ${pesos(k.movPintuley)}` : ''}
     ${k.pagoDaniel || k.pagoPintuley ? `<br>Cuadres: Daniel pagó ${pesos(k.pagoDaniel)} · Pintuley pagó ${pesos(k.pagoPintuley)}` : ''}</div>
   </section>
   <div class="wrap">
@@ -117,9 +122,16 @@ function vTablero() {
       <div class="kpi"><div class="k">Parte de Daniel</div><div class="v num">${pesos(k.parte)}</div></div>
     </div>
     ${porHacerHtml()}
+    ${porCobrarHtml()}
     ${filtroHtml()}
     <h2>Trabajos <span class="mut small">(${k.tr.length} · ${k.pendFact} sin facturar)</span></h2>
     ${k.tr.length ? k.tr.map(cardTrabajo).join('') : `<div class="empty">No hay trabajos en estas fechas.</div>`}
+    ${k.mv.length ? `<h2>Compras, ventas y gastos <span class="mut small">(${k.ventas.length} compra(s) · ${k.gastos.length} gasto(s))</span></h2>
+    <div class="kpis kpis2">
+      <div class="kpi"><div class="k">Ganancia Pintuley en ventas</div><div class="v num">${pesos(k.utilVentas)}</div></div>
+      <div class="kpi"><div class="k">Gastos</div><div class="v num">${pesos(k.totalGastos)}</div></div>
+    </div>
+    ${k.mv.map(cardMov).join('')}` : ''}
   </div>`;
 }
 
@@ -248,6 +260,36 @@ function textoAgenda(cual) {
   return `🌙 Cierre de ${diaLargo(d)}\n${items.map(x => `${ic(x)} ${linea(x.t, x.k)}${x.est === 'no' ? ` (${x.b.motivo}, pasa al ${fechaCO(x.b.fecha_nueva)})` : ''}`).join('\n')}\nCumplimos ${hechos} de ${items.length}.`;
 }
 
+/* ---------- POR COBRAR (crédito y saldos pendientes de clientes) ---------- */
+function porCobrar() {
+  const trs = (S.datos?.trabajos || []).filter(t => ['instalado', 'facturado'].includes(t.etapa) && Number(t.saldo_cliente) > 0)
+    .map(t => ({ k: `t${t.id}`, id: t.id, kind: 't', cliente: t.cliente, que: [t.tipo, t.trabajo].filter(Boolean).join(' – ') || 'Instalación', monto: Number(t.saldo_cliente), desde: t.fecha, dias: t.credito_dias }));
+  const mvs = (S.datos?.movimientos || []).filter(m => m.tipo === 'venta' && m.venta && !m.cobrado_en)
+    .map(m => ({ k: `m${m.id}`, id: m.id, kind: 'm', cliente: m.cliente || '—', que: `${m.cantidad ? `${m.cantidad} ` : ''}${m.concepto}`, monto: Number(m.venta), desde: m.fecha_venta, dias: m.credito_dias }));
+  return [...trs, ...mvs].map(x => ({ ...x, vence: x.dias ? sumarDias(x.desde, x.dias) : null }))
+    .sort((a, b) => (a.vence || '9999') < (b.vence || '9999') ? -1 : 1);
+}
+function venceTxt(x) {
+  if (!x.vence) return '<span class="tag m">Sin plazo</span>';
+  const n = Math.round((new Date(x.vence) - new Date(hoy())) / 864e5);
+  return n < 0 ? `<span class="tag" style="color:var(--bad)">Vencido hace ${-n} día(s) · ${fechaCO(x.vence)}</span>`
+    : `<span class="tag ${n <= 5 ? 'w' : 'b'}">Vence ${fechaCO(x.vence)}${n === 0 ? ' (hoy)' : ` · faltan ${n} día(s)`}</span>`;
+}
+function porCobrarHtml() {
+  const xs = porCobrar();
+  if (!xs.length) return '';
+  return `<h2>Por cobrar <span class="mut small">(${xs.length} · ${pesos(xs.reduce((s, x) => s + x.monto, 0))})</span></h2>
+    ${xs.map(x => `<div class="card cobrar"><div class="l1 row" style="justify-content:space-between"><b>${esc(x.cliente)}</b><b class="num">${pesos(x.monto)}</b></div>
+      <div class="mut small">${esc(x.que)} · desde ${fechaCO(x.desde)}${x.dias ? ` · crédito a ${x.dias} días` : ''}</div>
+      <div class="l3">${venceTxt(x)}</div>
+      ${!puede('registrar') ? '' : S.cobrando === x.k ? `<form class="fcobro" data-kind="${x.kind}" data-id="${x.id}" style="margin-top:10px">
+        ${x.kind === 't' ? `<label>¿Cuánto pagó?<input name="monto" inputmode="numeric" data-dinero value="${fmtInput(x.monto)}" required></label>` : ''}
+        <label>Fecha en que entró la plata<input type="date" name="fecha" value="${hoy()}" required></label>
+        ${chipsQuien('Pintuley')}${x.kind === 't' ? formaHtml() : ''}
+        <div class="row"><button type="button" class="ghost sm" data-acc="nocobrar">Cancelar</button><button class="pri sm">Guardar pago</button></div></form>`
+      : `<div class="acts"><button class="sm pri" data-acc="cobrar" data-q="${x.k}">Registrar pago</button></div>`}</div>`).join('')}`;
+}
+
 function porHacerHtml() {
   const ph = S.datos.trabajos.filter(t => t.etapa === 'aprobado').sort((a, b) => a.fecha.localeCompare(b.fecha));
   if (!ph.length) return '';
@@ -292,7 +334,7 @@ function cardTrabajo(t) {
     <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
     <div class="l2">${t.etapa === 'aprobado' ? `<b class="${fin(t) < hoy() && !hechoPend(t) ? 'atras' : ''}">${t.fecha_limite ? `Plazo: ${lapsoTxt(t)}` : `Toca ir: ${fechaCO(t.fecha)}`}${t.hora ? ` · ${horaTxt(t.hora)}` : ''}</b>` : fechaCO(t.fecha)} · ${esc(t.ubicacion)}${t.tipo ? ` · ${esc(t.tipo)}` : ''}</div>
     <div class="l3">${bateria(t)}${hechoPend(t) ? '<span class="tag v">✅ Ya se hizo, falta registrar el pago</span>' : ''}${t.etapa === 'aprobado' ? abonadoTxt(t) : ''}${reprog(t).length ? `<span class="tag w">Reprogramado ${reprog(t).length} ${reprog(t).length === 1 ? 'vez' : 'veces'}</span>` : ''}
-      ${t.etapa === 'aprobado' || t.etapa === 'cargado' ? '' : deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>` : ''}</div>
+      ${t.etapa === 'aprobado' || t.etapa === 'cargado' ? '' : deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>${t.credito_dias ? `<span class="tag b">Crédito: vence ${fechaCO(sumarDias(t.fecha, t.credito_dias))}</span>` : ''}` : ''}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         <tr><td>Trabajo</td><td>${esc([t.tipo, t.trabajo].filter(Boolean).join(' – ') || '—')}</td></tr>
@@ -322,9 +364,157 @@ function cardTrabajo(t) {
   </article>`;
 }
 
+/* ---------- COMPRAS, VENTAS Y GASTOS ---------- */
+const DE_TXT = { Pintuley: 'Pintuley', Daniel: 'Daniel', Mitad: 'mitad y mitad' };
+function deudaMovTxt(m) {
+  if (m.daniel_debe) return `<span class="tag v">Daniel debe ${pesos(m.daniel_debe)}</span>`;
+  if (m.pintuley_debe) return `<span class="tag b">Pintuley debe ${pesos(m.pintuley_debe)}</span>`;
+  return '<span class="tag m">Sin deuda</span>';
+}
+function cardMov(m) {
+  const ab = S.abiertoMov === m.id, gasto = m.tipo === 'gasto';
+  const hist = S.datos.historial.filter(h => h.tabla === 'movimientos' && h.registro_id === m.id);
+  const tr = m.trabajo_id && S.datos.trabajos.find(t => t.id === m.trabajo_id);
+  return `<article class="card job" data-abrirmov="${m.id}">
+    <div class="l1"><div class="cli">${gasto ? '🧾' : '📦'} ${m.cantidad ? `${m.cantidad} ` : ''}${esc(m.concepto)}</div><div class="tot num">${pesos(gasto ? m.costo : m.venta || m.costo)}</div></div>
+    <div class="l2">${fechaCO(m.fecha)} · ${gasto ? `Gasto · lo pagó ${esc(m.puso)}` : `Compra ${pesos(m.costo)}${m.proveedor ? ` a ${esc(m.proveedor)}` : ''}${m.venta ? ` · vendido a ${esc(m.cliente || '—')}` : ''}`}</div>
+    <div class="l3">${gasto ? '<span class="tag m">Gasto</span>' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : '<span class="tag w">Sin vender</span>'}${deudaMovTxt(m)}</div>
+    ${ab ? `<div class="det" data-stop>
+      <table>
+        ${gasto ? `
+        <tr><td>Valor</td><td class="num">${pesos(m.costo)}</td></tr>
+        <tr><td>Lo pagó</td><td>${esc(m.puso)}</td></tr>
+        <tr><td>El gasto es de</td><td>${esc(DE_TXT[m.de] || 'Pintuley')}</td></tr>
+        ${tr ? `<tr><td>Instalación</td><td>${esc(tr.cliente)} · ${fechaCO(tr.fecha)}</td></tr>` : ''}` : `
+        <tr><td>Compra</td><td>${pesos(m.costo)}${m.proveedor ? ` · a ${esc(m.proveedor)}` : ''}</td></tr>
+        <tr><td>Puso la plata</td><td>${esc(m.puso)}</td></tr>
+        <tr><td>Venta</td><td>${m.venta ? `${pesos(m.venta)} · ${fechaCO(m.fecha_venta)}${m.cliente ? ` · ${esc(m.cliente)}` : ''}` : 'Todavía sin vender'}</td></tr>
+        ${m.venta ? `<tr><td>Recibió la plata</td><td>${esc(m.cobro)}</td></tr>
+        <tr><td>Utilidad</td><td class="num">${pesos(m.utilidad)}</td></tr>
+        <tr><td>Para Pintuley</td><td class="num">${pesos(m.utilidad - m.util_daniel)}</td></tr>
+        <tr><td>Para Daniel</td><td class="num">${pesos(m.util_daniel)}</td></tr>` : ''}`}
+        ${m.notas ? `<tr><td>Notas</td><td>${esc(m.notas)}</td></tr>` : ''}
+        <tr><td>Registró</td><td>${esc(m.creado_por)}${m.actualizado_por ? ` · último cambio: ${esc(m.actualizado_por)}` : ''}</td></tr>
+      </table>
+      <pre>${esc(resumenMov(m))}</pre>
+      <div class="acts">
+        <button class="sm" data-acc="copiarmov" data-id="${m.id}">Copiar resumen</button>
+        <button class="sm" data-acc="wamov" data-id="${m.id}">WhatsApp</button>
+        ${puede('registrar') ? `${!gasto && !m.venta ? `<button class="sm pri" data-acc="vendermov" data-id="${m.id}">Registrar la venta</button>` : ''}
+        <button class="sm ghost" data-acc="editarmov" data-id="${m.id}">Corregir</button><button class="sm dan" data-acc="borrarmov" data-id="${m.id}">Borrar</button>` : ''}
+      </div>
+      ${hist.length ? `<h3 style="margin-top:14px;font-size:15px">Cambios</h3>${listaHist(hist)}` : ''}
+    </div>` : ''}
+  </article>`;
+}
+
+// Botones de arriba en Registrar: Instalación / Compra y venta / Gasto.
+function selectorRegistro() {
+  if (S.editando || S.editMov) return '';
+  const b = (v, t) => `<button type="button" class="chip" data-acc="regtipo" data-q="${v}" aria-pressed="${S.regTipo === v}">${t}</button>`;
+  return `<div class="tipos regtipo">${b('instalacion', '⚡ Instalación')}${b('venta', '📦 Compra y venta')}${b('gasto', '🧾 Gasto')}</div>`;
+}
+const chipsCampo = (campo, opciones, sel, label) => `<input type="hidden" name="${campo}" value="${esc(sel)}"><div class="quien"><span class="mut small">${label}</span>${opciones.map(([q, t]) =>
+  `<button type="button" class="chip" data-acc="elegir" data-campo="${campo}" data-q="${q}" aria-pressed="${q === sel}">${t || q}</button>`).join('')}</div>`;
+const QUIEN3 = [['Pintuley'], ['David'], ['Daniel']];
+
+function usadosMov(campo, tipo) {
+  const vistos = new Set(), out = tipo === 'venta' && campo === 'proveedor' ? ['Daniel'] : [];
+  vistos.add('daniel');
+  for (const m of S.datos?.movimientos || []) {
+    if (m.tipo !== tipo) continue;
+    const v = String(m[campo] || '').trim(), k = v.toLowerCase();
+    if (v && !vistos.has(k)) { vistos.add(k); out.push(v); }
+  }
+  return `<datalist id="lm-${campo}">${out.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+}
+
+function vFormMov() {
+  const tipo = S.editMov?.tipo || S.regTipo, gasto = tipo === 'gasto';
+  const m = S.editMov || { fecha: hoy(), puso: 'Pintuley', de: 'Pintuley' };
+  const vendido = S.editMov ? (S.vender || !!m.venta) : false;
+  const titulo = S.vender ? `Registrar la venta: ${esc(m.concepto)}` : S.editMov ? `Corregir: ${esc(m.concepto)}` : gasto ? 'Registrar gasto' : 'Registrar compra para revender';
+  const trs = (S.datos?.trabajos || []).slice(0, 60);
+  return `<div class="wrap"><h2>${titulo}</h2>${selectorRegistro()}
+  <form id="fmov" data-tipo="${tipo}">
+    <label>${gasto ? 'Fecha del gasto' : 'Fecha de la compra'}<input type="date" name="fecha" value="${m.fecha}" required></label>
+    ${gasto ? `
+    <label>¿En qué fue el gasto?<input name="concepto" value="${esc(m.concepto)}" list="lm-concepto" required autocomplete="off" placeholder="Ej: gasolina, cable, herramienta"></label>
+    <label>Valor<input name="costo" inputmode="numeric" data-dinero value="${fmtInput(m.costo)}" placeholder="$" required></label>
+    ${chipsCampo('puso', QUIEN3, m.puso, '¿Quién lo pagó?')}
+    ${chipsCampo('de', [['Pintuley'], ['Daniel'], ['Mitad', 'Mitad y mitad']], m.de || 'Pintuley', '¿De quién es el gasto?')}
+    <label>¿Es de una instalación? (opcional)<select name="trabajo_id"><option value="">No</option>${trs.map(t => `<option value="${t.id}" ${t.id === m.trabajo_id ? 'selected' : ''}>${esc(t.cliente)} · ${fechaCO(t.fecha)}</option>`).join('')}</select></label>
+    ` : `
+    <div class="grid2"><label>¿Qué se compró?<input name="concepto" value="${esc(m.concepto)}" list="lm-concepto" required autocomplete="off" placeholder="Ej: convertidores"></label>
+    <label>Cantidad<input name="cantidad" inputmode="numeric" value="${esc(m.cantidad || '')}" placeholder="Ej: 4"></label></div>
+    <label>¿A quién se le compró?<input name="proveedor" value="${esc(m.proveedor)}" list="lm-proveedor" autocomplete="off" placeholder="Ej: Daniel"></label>
+    <label>¿Cuánto costó todo?<input name="costo" inputmode="numeric" data-dinero value="${fmtInput(m.costo)}" placeholder="$" required></label>
+    ${chipsCampo('puso', QUIEN3, m.puso, '¿Quién puso la plata?')}
+    <div class="mut small" id="ayudapuso" style="margin:-4px 0 12px"></div>
+    <input type="hidden" name="vendido" value="${vendido ? 'si' : 'no'}">
+    <div class="quien"><span class="mut small">¿Ya se vendió?</span>
+      <button type="button" class="chip" data-acc="vendido" data-q="no" aria-pressed="${!vendido}">Todavía no</button>
+      <button type="button" class="chip" data-acc="vendido" data-q="si" aria-pressed="${vendido}">Sí</button></div>
+    <div id="seccionventa" ${vendido ? '' : 'hidden'}>
+      <label>¿A quién se le vendió?<input name="cliente" value="${esc(m.cliente)}" list="l-cliente" autocomplete="off"></label>
+      <div class="grid2"><label>Valor de la venta<input name="venta" inputmode="numeric" data-dinero value="${fmtInput(m.venta)}" placeholder="$"></label>
+      <label>Fecha de la venta<input type="date" name="fecha_venta" value="${m.fecha_venta || hoy()}"></label></div>
+      <input type="hidden" name="formapago" value="${m.credito_dias ? 'credito' : 'contado'}">
+      <div class="quien"><span class="mut small">¿Cómo paga el cliente?</span>
+        <button type="button" class="chip" data-acc="formapago" data-q="contado" aria-pressed="${!m.credito_dias}">De contado</button>
+        <button type="button" class="chip" data-acc="formapago" data-q="credito" aria-pressed="${!!m.credito_dias}">A crédito</button></div>
+      <label id="diascredito" ${m.credito_dias ? '' : 'hidden'}>¿A cuántos días?<input name="credito_dias" inputmode="numeric" value="${esc(m.credito_dias || '')}" placeholder="Ej: 30"></label>
+      <div id="quiencobro" ${m.credito_dias && !m.cobrado_en ? 'hidden' : ''}>${chipsCampo('cobro', [['Daniel'], ['Pintuley'], ['David']], m.cobro || 'Pintuley', '¿A quién le entró la plata?')}</div>
+      <label>¿Cuánto de la ganancia le toca a Daniel?<input name="util_daniel" inputmode="numeric" data-dinero value="${fmtInput(m.util_daniel)}" placeholder="$0 (vacío = nada)"></label>
+    </div>`}
+    <div id="calcmov"></div>
+    <label>Notas (opcional)<textarea name="notas">${esc(m.notas)}</textarea></label>
+    ${S.editMov && !S.vender ? `<label>Motivo de la corrección<input name="motivo" placeholder="Ej: el valor era otro"></label>` : ''}
+    <div class="err" id="merr"></div>
+    <div class="row"><button type="button" class="ghost" data-acc="cancelar">Cancelar</button><button class="pri">${S.vender ? 'Guardar venta' : S.editMov ? 'Guardar corrección' : gasto ? 'Guardar gasto' : 'Guardar compra'}</button></div>
+  </form>${usadosMov('concepto', tipo)}${usadosMov('proveedor', tipo)}${lista('l-cliente', 'cliente')}</div>`;
+}
+
+function leerMov() {
+  const f = $('#fmov'), v = n => f.elements[n]?.value ?? '';
+  const vendido = v('vendido') === 'si';
+  return {
+    tipo: f.dataset.tipo, fecha: v('fecha'), concepto: v('concepto'), cantidad: digitos(v('cantidad')) || null, proveedor: v('proveedor'),
+    costo: digitos(v('costo')), puso: v('puso'), de: v('de'), trabajo_id: Number(v('trabajo_id')) || null,
+    cliente: vendido ? v('cliente') : '', venta: vendido ? digitos(v('venta')) : null, fecha_venta: vendido ? v('fecha_venta') : null,
+    credito_dias: vendido && v('formapago') === 'credito' ? digitos(v('credito_dias')) || null : null,
+    // A crédito, la plata se registra después con "Registrar pago" (salvo que ya se haya cobrado).
+    cobro: !vendido ? null : v('formapago') === 'credito' && !S.editMov?.cobrado_en ? null : v('cobro'),
+    cobrado_en: S.editMov?.cobrado_en || null, util_daniel: vendido ? digitos(v('util_daniel')) : 0, notas: v('notas'), motivo: v('motivo'),
+  };
+}
+
+function actualizarCalcMov() {
+  const f = $('#fmov'); if (!f) return;
+  const d = leerMov(), c = calcularMov(d), gasto = d.tipo === 'gasto';
+  const ayuda = $('#ayudapuso');
+  if (ayuda) ayuda.textContent = d.proveedor.trim().toLowerCase() === 'daniel'
+    ? (d.puso === 'Daniel' ? 'Se le compró a Daniel y todavía no se le ha pagado: queda la deuda con él.' : 'Se le compró a Daniel y ya se le pagó.')
+    : '';
+  if (!c.costo) { $('#calcmov').innerHTML = ''; return; }
+  const deuda = c.daniel_debe ? `Daniel debe ${pesos(c.daniel_debe)}` : c.pintuley_debe ? `Pintuley debe ${pesos(c.pintuley_debe)}` : 'Ninguna';
+  const errores = c.errores.filter(e => !(d.venta === 0 && e.includes('entró')));
+  $('#calcmov').innerHTML = `<div class="calc">
+    ${gasto ? `<div><span>Le toca a Daniel</span><b class="num">${pesos(c.parte_gasto_daniel)}</b></div>`
+      : c.vendido ? `<div><span>Utilidad (venta − compra)</span><b class="num">${pesos(c.utilidad)}</b></div>
+      <div><span>Para Pintuley</span><b class="num">${pesos(c.util_pintuley)}</b></div>
+      <div><span>Para Daniel</span><b class="num">${pesos(c.util_daniel)}</b></div>` : '<div><span>Utilidad</span><b>Cuando se venda</b></div>'}
+    <div><span>Deuda</span><b>${deuda}</b></div>
+    ${errores.length ? `<div style="color:var(--bad);font-size:13px;display:block">${esc(errores.join(' '))}</div>` : ''}</div>`;
+}
+
 function listaHist(hs) {
   const f = s => new Date(s).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
   const nombre = h => {
+    if (h.tabla === 'movimientos') {
+      const m = (S.datos.movimientos || []).find(x => x.id === h.registro_id);
+      return m ? ` · ${esc(m.concepto)}` : '';
+    }
     if (h.tabla !== 'trabajos') return '';
     const t = S.datos.trabajos.find(x => x.id === h.registro_id);
     return t ? ` · ${esc(t.cliente)}` : ` · trabajo #${h.registro_id}`;
@@ -452,11 +642,12 @@ function formaHtml(forma = 'Banco', ref = '') {
 }
 
 function vForm() {
+  if (S.editMov || (!S.editando && S.regTipo !== 'instalacion')) return vFormMov();
   const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
   const aprob = S.editando ? (t.etapa === 'aprobado' && !S.instalar) : S.etapaForm === 'aprobado';
   const titulo = S.instalar ? `⚡ Ya se instaló: ${esc(t.cliente)}` : S.editando ? `Corregir: ${esc(t.cliente)}` : 'Registrar trabajo';
   const pagos = (t.pagos?.length ? t.pagos : [{ monto: '', a: 'Daniel' }]);
-  return `<div class="wrap"><h2>${titulo}</h2>
+  return `<div class="wrap"><h2>${titulo}</h2>${selectorRegistro()}
   <form id="ftrabajo">
     <input type="hidden" name="etapa" value="${aprob ? 'aprobado' : 'instalado'}">
     ${S.editando ? '' : `<div class="tipos etapas">
@@ -485,9 +676,13 @@ function vForm() {
     <div id="pagos">${pagos.map(p => filaPago(p)).join('')}</div>
     <div class="row"><button type="button" class="sm pri" data-acc="pagocompleto">Pago completo</button><button type="button" class="sm ghost" data-acc="agregarpago">+ Otro pago</button></div>
     <label style="margin-top:12px">Saldo pendiente del cliente<input name="saldo_cliente" inputmode="numeric" data-dinero value="${fmtInput(t.saldo_cliente)}" placeholder="$0"></label>
+    <div id="credito" hidden>
+      <label>¿A cuántos días es el crédito? (opcional)<input name="credito_dias" inputmode="numeric" value="${esc(t.credito_dias || '')}" placeholder="Ej: 30"></label>
+      <div class="quien" style="margin-top:-6px"><span class="mut small">Rápido:</span>${[15, 30, 45, 60].map(n => `<button type="button" class="chip" data-acc="dias" data-q="${n}">${n} días</button>`).join('')}</div>
+    </div>
     <div id="calc"></div>
     <div id="manual" hidden>
-      <div class="alert">Este trabajo tiene saldo pendiente o pagos repartidos. Pregúntale a David cómo queda la deuda y escríbelo aquí. Si aún no se sabe, déjalo vacío y queda "por definir".</div>
+      <div class="alert">Este trabajo tiene saldo pendiente o pagos repartidos. Pregúntale a David cómo queda la deuda y escríbelo aquí. Si aún no se sabe, déjalo vacío y queda "por definir". Si es a crédito, también puedes dejarlo vacío: cuando el cliente pague (en "Por cobrar" del Tablero), la deuda se calcula sola.</div>
       <div class="grid2"><label>Daniel debe a Pintuley<input name="m_daniel" inputmode="numeric" data-dinero value="${t.deuda_tipo === 'manual' ? fmtInput(t.daniel_debe) : ''}"></label>
       <label>Pintuley debe a Daniel<input name="m_pintuley" inputmode="numeric" data-dinero value="${t.deuda_tipo === 'manual' ? fmtInput(t.pintuley_debe) : ''}"></label></div>
       <label>Qué dijo David<input name="deuda_nota" value="${esc(t.deuda_nota)}"></label>
@@ -508,7 +703,7 @@ function leerForm() {
   return {
     etapa: v('etapa'), fecha: v('fecha'), hora: v('hora'),
     fecha_limite: v('etapa') === 'aprobado' ? (Number(v('dias')) > 1 && v('fecha') ? masDias(v('fecha'), Number(v('dias')) - 1) : null) : (S.editando?.fecha_limite || null), cliente: v('cliente'), ubicacion: v('ubicacion'), tipo: v('tipo'), trabajo: v('trabajo'),
-    valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')),
+    valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')), credito_dias: digitos(v('credito_dias')) || null,
     deuda_manual: (md || mp) ? { daniel_debe: digitos(md), pintuley_debe: digitos(mp) } : null,
     deuda_nota: v('deuda_nota'), notas: v('notas'), motivo: v('motivo'),
     parte_daniel_manual: v('util') === 'manual' && v('parte_daniel_m').trim() ? digitos(v('parte_daniel_m')) : null,
@@ -520,6 +715,7 @@ function actualizarCalc() {
   const d = leerForm(), c = calcular(d);
   const manual = !!d.pagos.length && c.deuda_tipo !== 'auto' || d.saldo_cliente > 0;
   $('#manual').hidden = !manual;
+  if ($('#credito')) $('#credito').hidden = !(d.saldo_cliente > 0);
   const esMan = f.elements.util?.value === 'manual';
   $('#utilinfo').innerHTML = !c.valor_total ? '' : esMan && d.parte_daniel_manual === null ? 'Escribe cuánto se le paga a Daniel.'
     : c.utilidad < 0 || c.parte_daniel > c.valor_total ? '<span style="color:var(--bad)">Lo de Daniel no puede ser más que el valor total.</span>'
@@ -540,27 +736,60 @@ function render() {
   if (!S.token) { app.innerHTML = vLogin(); return; }
   const v = { tablero: vTablero, agenda: vAgenda, nuevo: vForm, cuadres: vCuadres, historial: vHistorial, usuarios: vUsuarios }[S.vista] || vTablero;
   app.innerHTML = header() + v() + nav();
-  if (S.vista === 'nuevo') actualizarCalc();
+  if (S.vista === 'nuevo') { actualizarCalc(); actualizarCalcMov(); }
   document.querySelectorAll('form').forEach(infoPlazo);
 }
 
 /* ---------- EVENTOS ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-vista],[data-filtro],[data-acc],[data-abrir]');
+  const el = e.target.closest('[data-vista],[data-filtro],[data-acc],[data-abrir],[data-abrirmov]');
   if (!el) return;
   if (el.dataset.vista) {
-    if (el.dataset.vista === 'nuevo') { S.editando = null; S.instalar = false; }
+    if (el.dataset.vista === 'nuevo') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; }
     if (el.dataset.vista === 'usuarios') { S.usuarios = null; S.editUsuario = null; }
     S.vista = el.dataset.vista; render(); window.scrollTo(0, 0); return;
   }
   if (el.dataset.filtro) { S.filtro.modo = el.dataset.filtro; render(); return; }
+  if (el.dataset.abrirmov) {
+    if (e.target.closest('[data-stop]')) return;
+    const id = Number(el.dataset.abrirmov); S.abiertoMov = S.abiertoMov === id ? null : id; render(); return;
+  }
   if (el.dataset.abrir) {
     if (e.target.closest('[data-stop]')) return;
     const id = Number(el.dataset.abrir); S.abierto = S.abierto === id ? null : id; render(); return;
   }
   const acc = el.dataset.acc, id = Number(el.dataset.id);
   const t = S.datos?.trabajos.find(x => x.id === id);
+  const mv = (S.datos?.movimientos || []).find(x => x.id === id);
   try {
+    if (acc === 'regtipo') { S.regTipo = el.dataset.q; render(); return; }
+    if (acc === 'cobrar') { S.cobrando = el.dataset.q; render(); return; }
+    if (acc === 'nocobrar') { S.cobrando = null; render(); return; }
+    if (acc === 'dias') { const f = el.closest('form'); f.credito_dias.value = el.dataset.q; S.sucio = true; }
+    if (acc === 'formapago') {
+      const f = el.closest('form'), cr = el.dataset.q === 'credito';
+      f.formapago.value = el.dataset.q;
+      f.querySelectorAll('[data-acc=formapago]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      $('#diascredito').hidden = !cr; $('#quiencobro').hidden = cr && !S.editMov?.cobrado_en;
+      if (cr) f.credito_dias.focus();
+      S.sucio = true; actualizarCalcMov();
+    }
+    if (acc === 'copiarmov') { await navigator.clipboard.writeText(resumenMov(mv)); toast('Resumen copiado.'); }
+    if (acc === 'wamov') window.open(`https://wa.me/?text=${encodeURIComponent(resumenMov(mv))}`, '_blank');
+    if (acc === 'editarmov' || acc === 'vendermov') { S.editMov = structuredClone(mv); S.vender = acc === 'vendermov'; S.editando = null; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); }
+    if (acc === 'borrarmov') {
+      const motivo = prompt(`¿Borrar "${mv.concepto}" (${pesos(mv.costo)})? Escribe el motivo:`);
+      if (motivo === null) return;
+      await api(`/api/movimientos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
+      S.abiertoMov = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
+    }
+    if (acc === 'vendido') {
+      const f = el.closest('form'), si = el.dataset.q === 'si';
+      f.vendido.value = el.dataset.q;
+      f.querySelectorAll('[data-acc=vendido]').forEach(b => b.setAttribute('aria-pressed', b === el));
+      $('#seccionventa').hidden = !si; if (si) f.cliente.focus();
+      S.sucio = true; actualizarCalcMov();
+    }
     if (acc === 'menu') return menuCuenta();
     if (acc === 'copiar') { await navigator.clipboard.writeText(resumen(t)); toast('Resumen copiado. Pégalo a Juan.'); }
     if (acc === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(resumen(t))}`, '_blank');
@@ -598,7 +827,7 @@ document.addEventListener('click', async e => {
     }
     if (acc === 'editarusuario') { S.editUsuario = S.usuarios.find(x => x.nombre === el.dataset.nombre); render(); window.scrollTo(0, 0); }
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
-    if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); }
+    if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; S.vista = 'tablero'; render(); }
     if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
     if (acc === 'forma') {
       const box = el.closest('.forma');
@@ -639,7 +868,7 @@ document.addEventListener('click', async e => {
     if (acc === 'elegir') {
       const f = el.closest('form'); f.elements[el.dataset.campo].value = el.dataset.q;
       f.querySelectorAll(`[data-acc=elegir][data-campo=${el.dataset.campo}]`).forEach(b => b.setAttribute('aria-pressed', b === el));
-      S.sucio = true; infoPlazo(f);
+      S.sucio = true; actualizarCalcMov(); infoPlazo(f);
     }
     if (acc === 'quitarabono') {
       const p = t.pagos[Number(el.dataset.i)];
@@ -729,10 +958,11 @@ document.addEventListener('input', e => {
   }
   if (e.target.closest('#ftrabajo')) actualizarCalc();
   if (e.target.name === 'fecha' && e.target.form) infoPlazo(e.target.form);
+  if (e.target.closest('#fmov')) actualizarCalcMov();
   if (e.target.id === 'fdesde') { S.filtro.desde = e.target.value; render(); }
   if (e.target.id === 'fhasta') { S.filtro.hasta = e.target.value; render(); }
 });
-document.addEventListener('change', e => { if (e.target.closest('form') && !['fdesde', 'fhasta'].includes(e.target.id)) S.sucio = true; if (e.target.closest('#ftrabajo')) actualizarCalc(); });
+document.addEventListener('change', e => { if (e.target.closest('form') && !['fdesde', 'fhasta'].includes(e.target.id)) S.sucio = true; if (e.target.closest('#ftrabajo')) actualizarCalc(); if (e.target.closest('#fmov')) actualizarCalcMov(); });
 
 document.addEventListener('submit', async e => {
   e.preventDefault();
@@ -768,6 +998,33 @@ document.addEventListener('submit', async e => {
       }
       S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'fmov') {
+    const d = leerMov(), err = $('#merr');
+    if (f.vendido?.value === 'si' && !d.venta) { err.textContent = 'Escribe el valor de la venta (o toca "Todavía no").'; return; }
+    try {
+      btn.disabled = true; err.textContent = '';
+      if (S.editMov) {
+        const r = await api(`/api/movimientos?id=${S.editMov.id}`, { method: 'PUT', body: d });
+        S.abiertoMov = S.editMov.id; await cargar();
+        toast(r.cambios.length ? `${S.vender ? 'Venta guardada' : 'Corregido'}. ${saldoTxt()}` : 'No hubo cambios.', 7000);
+      } else {
+        const r = await api('/api/movimientos', { method: 'POST', body: d });
+        S.abiertoMov = r.movimiento.id; await cargar();
+        toast(`${d.tipo === 'gasto' ? 'Gasto' : 'Compra'} guardado. ${saldoTxt()}`, 7000);
+      }
+      S.editMov = null; S.vender = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.classList.contains('fcobro')) {
+    const id = Number(f.dataset.id), kind = f.dataset.kind;
+    try {
+      btn.disabled = true;
+      const body = { accion: 'cobro', fecha: f.fecha.value, a: f.elements.a.value };
+      if (kind === 't') Object.assign(body, { monto: digitos(f.monto.value), forma: f.elements.forma?.value, ref: f.elements.ref?.value });
+      await api(`/api/${kind === 't' ? 'trabajos' : 'movimientos'}?id=${id}`, { method: 'PATCH', body });
+      S.cobrando = null; await cargar(); toast(`💰 Pago del cliente guardado. ${saldoTxt()}`, 7000);
+    } catch (x) { toast(x.message); btn.disabled = false; }
   }
   if (f.classList.contains('paso')) {
     const id = Number(f.dataset.id), paso = f.dataset.paso;
