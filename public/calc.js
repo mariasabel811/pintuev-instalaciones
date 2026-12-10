@@ -59,6 +59,69 @@ export function calcular(t) {
            daniel_debe, pintuley_debe, deuda_tipo, errores };
 }
 
+/**
+ * Compra para revender, o gasto. Calcula utilidad y quién le debe a quién.
+ * Venta: al que puso la plata de la compra se le devuelve el costo; de la ganancia,
+ * a Daniel le toca lo que se escriba (util_daniel) y el resto es de Pintuley.
+ * Gasto: el que lo pagó recupera la parte que no era suya (de: Pintuley, Daniel o Mitad).
+ * m = { tipo, costo, puso, venta?, cobro?, util_daniel?, de? }
+ */
+export function calcularMov(m) {
+  const n = v => Math.round(Number(v) || 0);
+  const costo = n(m.costo), errores = [];
+  if (costo <= 0) errores.push(m.tipo === 'gasto' ? 'Escribe el valor del gasto.' : 'Escribe cuánto costó la compra.');
+  if (!['Pintuley', 'David', 'Daniel'].includes(m.puso)) errores.push('Toca quién puso la plata.');
+  let neto; // positivo: Daniel debe a Pintuley; negativo: Pintuley debe a Daniel
+  let utilidad = null, util_daniel = 0, vendido = false, parte_gasto_daniel = 0;
+  if (m.tipo === 'gasto') {
+    const de = ['Pintuley', 'Daniel', 'Mitad'].includes(m.de) ? m.de : 'Pintuley';
+    parte_gasto_daniel = de === 'Daniel' ? costo : de === 'Mitad' ? Math.round(costo / 2) : 0;
+    neto = lado(m.puso) === 'Daniel' ? -(costo - parte_gasto_daniel) : parte_gasto_daniel;
+  } else {
+    const venta = n(m.venta);
+    vendido = venta > 0;
+    if (vendido) {
+      // A crédito: mientras el cliente no pague, la plata no le ha entrado a nadie.
+      if (!['Pintuley', 'David', 'Daniel'].includes(m.cobro) && !(Number(m.credito_dias) > 0)) errores.push('Toca a quién le entró la plata de la venta.');
+      utilidad = venta - costo;
+      util_daniel = n(m.util_daniel);
+      if (util_daniel < 0) errores.push('Lo de Daniel no puede ser negativo.');
+      if (util_daniel > Math.max(utilidad, 0)) errores.push(`A Daniel no le puede tocar más que la ganancia (${pesos(Math.max(utilidad, 0))}).`);
+    }
+    const leToca = (lado(m.puso) === 'Daniel' ? costo : 0) + util_daniel;   // lo que es de Daniel
+    const recibio = vendido && m.cobro && lado(m.cobro) === 'Daniel' ? venta : 0;      // lo que entró a Daniel
+    neto = recibio - leToca;
+  }
+  return {
+    costo, utilidad, util_daniel, vendido, parte_gasto_daniel,
+    util_pintuley: utilidad === null ? null : utilidad - util_daniel,
+    daniel_debe: Math.max(neto, 0), pintuley_debe: Math.max(-neto, 0), errores,
+  };
+}
+
+export function resumenMov(m) {
+  const deuda = m.daniel_debe ? `Daniel debe a Pintuley ${pesos(m.daniel_debe)}` : m.pintuley_debe ? `Pintuley debe a Daniel ${pesos(m.pintuley_debe)}` : 'Ninguna';
+  if (m.tipo === 'gasto') {
+    return [
+      `Gasto – ${m.concepto}`,
+      `Fecha: ${fechaCO(m.fecha)}`,
+      `Valor: ${pesos(m.costo)}`,
+      `Lo pagó: ${m.puso}`,
+      `Es de: ${m.de === 'Mitad' ? 'mitad y mitad' : m.de || 'Pintuley'}`,
+      `Deuda: ${deuda}`,
+      `Notas: ${m.notas || '—'}`,
+    ].join('\n');
+  }
+  return [
+    `Compra y venta – ${m.cantidad ? `${m.cantidad} ` : ''}${m.concepto}`,
+    `Compra: ${fechaCO(m.fecha)} · ${pesos(m.costo)}${m.proveedor ? ` · a ${m.proveedor}` : ''} · puso la plata: ${m.puso}`,
+    m.venta ? `Venta: ${fechaCO(m.fecha_venta)} · ${pesos(m.venta)}${m.cliente ? ` · a ${m.cliente}` : ''}${m.credito_dias ? ` · crédito ${m.credito_dias} días` : ''} · ${m.cobro ? `recibió: ${m.cobro}${m.cobrado_en ? ` el ${fechaCO(m.cobrado_en)}` : ''}` : 'el cliente todavía no paga'}` : 'Venta: todavía sin vender',
+    ...(m.venta ? [`Utilidad: ${pesos(m.utilidad)} (Pintuley ${pesos(m.utilidad - m.util_daniel)} · Daniel ${pesos(m.util_daniel)})`] : []),
+    `Deuda: ${deuda}`,
+    `Notas: ${m.notas || '—'}`,
+  ].join('\n');
+}
+
 // "10% ($300.000)" o "$300.000 (manual)"
 export function utilTxt(t) {
   return t.utilidad_manual ? `${pesos(t.utilidad)} (manual)` : `${t.pct_utilidad}% (${pesos(t.utilidad)})`;
@@ -68,6 +131,13 @@ export function pesos(n) {
   const v = Math.round(Number(n) || 0);
   const s = Math.abs(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return (v < 0 ? '-$' : '$') + s;
+}
+
+// Fecha + días (para saber cuándo vence un crédito).
+export function sumarDias(iso, dias) {
+  const d = new Date(`${String(iso).slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + (Number(dias) || 0));
+  return d.toISOString().slice(0, 10);
 }
 
 export function fechaCO(iso) {
@@ -114,7 +184,7 @@ export function resumen(t) {
     `Utilidad Pintuley: ${utilTxt(t)}`,
     `Hizo: Daniel (ingeniero)`,
     `Pago recibido por: ${pagosTxt}`,
-    `Saldo del cliente: ${pesos(t.saldo_cliente)}`,
+    `Saldo del cliente: ${pesos(t.saldo_cliente)}${t.saldo_cliente && t.credito_dias ? ` (crédito a ${t.credito_dias} días, vence ${fechaCO(sumarDias(t.fecha, t.credito_dias))})` : ''}`,
     `Deuda generada: ${deuda}`,
     `Notas: ${t.notas || '—'}`,
   ].join('\n');

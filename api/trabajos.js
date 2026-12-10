@@ -3,9 +3,9 @@ import { conSesion, puede, responder } from '../lib/auth.js';
 import { calcular, pesos, pagoTxt } from '../lib/calc.js';
 
 const CAMPOS = ['fecha', 'hora', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'valor_total', 'pct_utilidad', 'utilidad', 'parte_daniel', 'utilidad_manual',
-  'pagos', 'saldo_cliente', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
+  'pagos', 'saldo_cliente', 'credito_dias', 'deuda_tipo', 'daniel_debe', 'pintuley_debe', 'deuda_nota', 'notas'];
 const ETIQ = { fecha: 'Fecha', hora: 'Hora', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
-  pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', utilidad_manual: 'Utilidad manual', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente',
+  pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', utilidad_manual: 'Utilidad manual', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente', credito_dias: 'Crédito (días)',
   deuda_tipo: 'Tipo de deuda', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', deuda_nota: 'Nota de deuda', notas: 'Notas', estado: 'Estado',
   etapa: 'Etapa', fecha_programada: 'Fecha programada', factura_num: 'Factura Pintuley', cargado_en: 'Cuadrado con Daniel' };
 const ETAPA = { aprobado: '25% Aprobado', instalado: '50% Instalado', facturado: '75% Facturado', cargado: '100% Cargado' };
@@ -31,6 +31,7 @@ function armar(b, etapa = 'instalado') {
     fecha: txt('fecha'), hora: hora(b), cliente: txt('cliente'), ubicacion: txt('ubicacion'), tipo: txt('tipo'), trabajo: txt('trabajo'),
     valor_total: c.valor_total, pct_utilidad: c.pct_utilidad, utilidad: c.utilidad, parte_daniel: c.parte_daniel, utilidad_manual: c.utilidad_manual,
     pagos: c.pagos, saldo_cliente: c.saldo_cliente, deuda_tipo: c.deuda_tipo,
+    credito_dias: c.saldo_cliente > 0 && Number(b.credito_dias) > 0 ? Math.round(Number(b.credito_dias)) : null,
     daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
     deuda_nota: c.deuda_tipo === 'auto' ? null : (txt('deuda_nota') || null),
     notas: txt('notas') || null,
@@ -143,6 +144,23 @@ export default conSesion(async (req, res, u) => {
       if (!(i >= 0 && i < pagos.length)) return responder(res, 400, { error: 'Ese abono no existe.' });
       const [quitado] = pagos.splice(i, 1);
       return cambiar({ pagos }, `quitó abono de ${pesos(quitado.monto)} a ${quitado.a}`, req.body?.motivo);
+    }
+    if (acc === 'cobro') { // el cliente pagó (todo o parte) lo que tenía pendiente o a crédito
+      if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
+      if (!['instalado', 'facturado'].includes(antes.etapa)) return responder(res, 400, { error: antes.etapa === 'cargado' ? 'Ya está cuadrado con Daniel. Primero deshaz el cuadre.' : 'Ese trabajo todavía no está instalado.' });
+      const monto = Math.round(Number(req.body?.monto) || 0), a = req.body?.a, f = String(req.body?.fecha || '');
+      if (monto <= 0) return responder(res, 400, { error: 'Escribe cuánto pagó el cliente.' });
+      if (monto > antes.saldo_cliente) return responder(res, 400, { error: `El cliente solo debe ${pesos(antes.saldo_cliente)}.` });
+      if (!QUIEN.has(a)) return responder(res, 400, { error: 'Indica a quién le entró la plata.' });
+      if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
+      const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Banco', ref = String(req.body?.ref || '').trim().slice(0, 40);
+      const pagos = [...(antes.pagos || []), { monto, a, fecha: f, forma, ...(forma === 'Banco' && ref ? { ref } : {}) }];
+      const c = calcular({ valor_total: antes.valor_total, pagos, saldo_cliente: antes.saldo_cliente - monto,
+        parte_daniel_manual: antes.utilidad_manual ? antes.parte_daniel : null,
+        deuda_manual: antes.deuda_tipo === 'manual' ? { daniel_debe: antes.daniel_debe, pintuley_debe: antes.pintuley_debe } : null });
+      if (c.errores.length) return responder(res, 400, { error: c.errores.join(' ') });
+      return cambiar({ pagos: c.pagos, saldo_cliente: c.saldo_cliente, deuda_tipo: c.deuda_tipo, daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
+        ...(c.deuda_tipo === 'auto' ? { deuda_nota: null } : {}) }, `registró pago del cliente de ${pesos(monto)} a ${a}`);
     }
     if (acc === 'facturar') {
       if (!puede(u, 'facturar')) return responder(res, 403, { error: 'No tienes permiso para facturar.' });
