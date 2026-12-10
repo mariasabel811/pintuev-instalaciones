@@ -44,3 +44,47 @@ test('utilidad manual: la diferencia entre el valor y lo de Daniel', () => {
   assert.ok(e.errores.length);
   assert.equal(calcular({ valor_total: 1000000, pagos: [], saldo_cliente: 1000000 }).utilidad_manual, false);
 });
+
+import { calcularMov } from '../lib/calc.js';
+test('convertidores comprados a Daniel', () => {
+  // Daniel los vende en $1.000.000, se venden en $1.400.000 y la plata entra a Pintuley
+  let r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000, cobro: 'Pintuley' });
+  assert.equal(r.utilidad, 400000); assert.equal(r.util_pintuley, 400000); assert.equal(r.pintuley_debe, 1000000); assert.equal(r.daniel_debe, 0);
+  // la plata entra a Daniel: él debe la ganancia
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000, cobro: 'Daniel' });
+  assert.equal(r.daniel_debe, 400000); assert.equal(r.pintuley_debe, 0);
+  // a Daniel le tocan $100.000 de la ganancia
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000, cobro: 'Daniel', util_daniel: 100000 });
+  assert.equal(r.daniel_debe, 300000); assert.equal(r.util_pintuley, 300000);
+  // todavía sin vender: se le debe la compra a Daniel
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel' });
+  assert.equal(r.pintuley_debe, 1000000); assert.equal(r.utilidad, null); assert.deepEqual(r.errores, []);
+});
+test('compra pagada por Pintuley', () => {
+  let r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'David', venta: 1400000, cobro: 'Daniel', util_daniel: 200000 });
+  assert.equal(r.daniel_debe, 1200000);
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Pintuley', venta: 1400000, cobro: 'Pintuley', util_daniel: 200000 });
+  assert.equal(r.pintuley_debe, 200000);
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Pintuley', venta: 1400000, cobro: 'Pintuley', util_daniel: 500000 });
+  assert.equal(r.errores.length, 1);
+});
+test('gastos', () => {
+  assert.equal(calcularMov({ tipo: 'gasto', costo: 100000, puso: 'Daniel', de: 'Pintuley' }).pintuley_debe, 100000);
+  assert.equal(calcularMov({ tipo: 'gasto', costo: 100000, puso: 'Daniel', de: 'Mitad' }).pintuley_debe, 50000);
+  assert.equal(calcularMov({ tipo: 'gasto', costo: 100000, puso: 'Daniel', de: 'Daniel' }).pintuley_debe, 0);
+  assert.equal(calcularMov({ tipo: 'gasto', costo: 100000, puso: 'Pintuley', de: 'Daniel' }).daniel_debe, 100000);
+  assert.equal(calcularMov({ tipo: 'gasto', costo: 100000, puso: 'Pintuley', de: 'Pintuley' }).daniel_debe, 0);
+});
+test('venta a crédito sin pagar y vencimiento', () => {
+  let r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000, credito_dias: 30 });
+  assert.deepEqual(r.errores, []); assert.equal(r.pintuley_debe, 1000000);
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000, credito_dias: 30, cobro: 'Daniel' });
+  assert.equal(r.daniel_debe, 400000);
+  r = calcularMov({ tipo: 'venta', costo: 1000000, puso: 'Daniel', venta: 1400000 });
+  assert.equal(r.errores.length, 1);
+});
+import { sumarDias } from '../lib/calc.js';
+test('sumarDias', () => {
+  assert.equal(sumarDias('2026-12-10', 30), '2027-01-09');
+  assert.equal(sumarDias('2026-02-15', 15), '2026-03-02');
+});

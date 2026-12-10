@@ -119,3 +119,6 @@ i.pend{background:var(--warn)} i.ok{background:var(--ver)} i.tarde,i.no{backgrou
 .card.ag .l1{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .card.plan{border-color:var(--blu)}
 form.agno,form.agnota{margin-top:10px}
+.kpis.kpis2{grid-template-columns:repeat(2,1fr)}
+.regtipo{margin-bottom:14px}
+.cobrar{border-left:3px solid var(--warn)}
