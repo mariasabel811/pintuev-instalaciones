@@ -989,7 +989,18 @@ document.addEventListener('click', async e => {
       box.querySelectorAll('[data-acc=forma]').forEach(b => b.setAttribute('aria-pressed', b === el));
       $('[data-pref]', box).hidden = el.dataset.q !== 'Transferencia';
       if (el.dataset.q === 'Transferencia') $('[data-pref]', box).focus();
-      S.sucio = true; if (el.closest('#ftrabajo')) actualizarCalc();
+      S.sucio = true;
+      if (el.closest('#ftrabajo')) {
+        // Crédito sin monto: lo que falta por pagar pasa a crédito, para no tener que escribirlo.
+        const fila = el.closest('.pago'), m = $('[data-pmonto]', fila), f = $('#ftrabajo');
+        if (el.dataset.q === 'Crédito' && !digitos(m.value)) {
+          const otros = [...f.querySelectorAll('.pago')].filter(r => r !== fila && $('[data-pforma]', r)?.value !== 'Crédito').reduce((t, r) => t + digitos($('[data-pmonto]', r).value), 0);
+          const falta = digitos(f.valor_total.value) - otros - digitos(f.saldo_cliente.value);
+          if (falta > 0) m.value = fmtInput(falta);
+        }
+        actualizarCalc();
+        if (el.dataset.q === 'Crédito' && !$('#credito').hidden) f.credito_dias.focus();
+      }
     }
     if (acc === 'agdia') { S.agDia = el.dataset.q; S.cierre = null; render(); }
     if (acc === 'agmes') { S.agMes += Number(el.dataset.q); render(); }
