@@ -390,6 +390,10 @@ function accionesEtapa(t) {
   const id = t.id, deuda = t.daniel_debe ? `Daniel le paga a Pintuley ${pesos(t.daniel_debe)}` : t.pintuley_debe ? `Pintuley le paga a Daniel ${pesos(t.pintuley_debe)}` : 'No hay plata que pasar';
   if (t.etapa === 'aprobado') return `
     ${puede('registrar') ? `<button class="sm pri" data-acc="instalar" data-id="${id}">⚡ Ya se instaló (50%)</button>` : ''}
+    ${puede('registrar') && hechoPend(t) ? `<form class="paso fcred" data-paso="credito" data-id="${id}"><div><b>Dejar a crédito</b> <span class="mut small">(el cliente queda debiendo ${pesos(Math.max(0, t.valor_total - abonado(t)))})</span></div>
+      <div class="quien"><span class="mut small">¿A cuántos días?</span>${[15, 30, 45, 60].map(n => `<button type="button" class="chip" data-acc="dias" data-q="${n}">${n} días</button>`).join('')}</div>
+      <label>Días de crédito<input name="credito_dias" inputmode="numeric" placeholder="Ej: 30" required></label>
+      <button class="sm pri">Dejar a crédito</button></form>` : ''}
     ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="abono" data-id="${id}"><label>+ Abono (lo que falta: ${pesos(Math.max(0, t.valor_total - abonado(t)))})<input name="monto" inputmode="numeric" data-dinero placeholder="$" required></label>
       ${chipsQuien()}${formaHtml()}<label>Fecha del abono<input type="date" name="fecha" value="${hoy()}" required></label>
       <button class="sm">Guardar abono</button></form>` : ''}
@@ -1211,6 +1215,20 @@ document.addEventListener('submit', async e => {
       await api(`/api/${kind === 't' ? 'trabajos' : 'movimientos'}?id=${id}`, { method: 'PATCH', body });
       S.cobrando = null; await cargar(); toast(`💰 Pago del cliente guardado. ${saldoTxt()}`, 7000);
     } catch (x) { toast(x.message); btn.disabled = false; }
+  }
+  if (f.classList.contains('paso') && f.dataset.paso === 'credito') {
+    const id = Number(f.dataset.id), t = S.datos.trabajos.find(x => x.id === id), dias = digitos(f.credito_dias.value);
+    if (!dias) return toast('Escribe a cuántos días o toca un botón.');
+    try {
+      btn.disabled = true;
+      const saldo = Math.max(0, t.valor_total - abonado(t));
+      await api(`/api/trabajos?id=${id}`, { method: 'PUT', body: {
+        etapa: 'instalado', fecha: hechoPend(t)?.dia || hoy(), hora: t.hora || '', cliente: t.cliente, ubicacion: t.ubicacion, tipo: t.tipo, trabajo: t.trabajo,
+        valor_total: t.valor_total, pagos: t.pagos || [], saldo_cliente: saldo, credito_dias: dias, deuda_manual: null, deuda_nota: t.deuda_nota || '', notas: t.notas || '',
+        motivo: 'Se dejó a crédito', parte_daniel_manual: t.utilidad_manual ? t.parte_daniel : null } });
+      S.abre = `t${id}`; await cargar(); toast(`Quedó a crédito a ${dias} días. Lo ves en "Por cobrar".`, 7000);
+    } catch (x) { toast(x.message); btn.disabled = false; }
+    return;
   }
   if (f.classList.contains('paso')) {
     const id = Number(f.dataset.id), paso = f.dataset.paso;
