@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calcular, pesos } from '../lib/calc.js';
+import { calcular, pesos, pagoTxt } from '../lib/calc.js';
 
 test('ejemplos del enunciado', () => {
   let r = calcular({ valor_total: 4200000, pagos: [{ monto: 1850000, a: 'Daniel' }, { monto: 2350000, a: 'Daniel' }], saldo_cliente: 0 });
@@ -99,4 +99,9 @@ test('sistema Pintuley', () => {
   assert.equal(sistemaMov({ tipo: 'gasto', num_compra: 'G-1' }).pct, 100);
   assert.deepEqual(sistemaTrabajo({ etapa: 'aprobado' }).faltan, []);
   assert.deepEqual(sistemaTrabajo({ etapa: 'facturado', factura_num: 'FE-1' }).faltan.map(f => f.campo), ['compra_daniel']);
+});
+
+test('pagoTxt muestra Transferencia aunque lo viejo diga Banco', () => {
+  assert.match(pagoTxt({ a: 'Daniel', monto: 500000, forma: 'Banco', ref: '123' }), /Transferencia, ref 123/);
+  assert.match(pagoTxt({ a: 'Daniel', monto: 500000, forma: 'Efectivo' }), /Efectivo/);
 });

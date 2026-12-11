@@ -6,10 +6,10 @@ import { calcularMov, pesos } from '../lib/calc.js';
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const QUIEN = new Set(['Pintuley', 'David', 'Daniel']);
 const hoyCO = () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
-const CAMPOS = ['fecha', 'concepto', 'cantidad', 'proveedor', 'costo', 'puso', 'cliente', 'venta', 'fecha_venta', 'cobro', 'credito_dias', 'cobrado_en', 'util_daniel', 'utilidad',
+const CAMPOS = ['fecha', 'concepto', 'cantidad', 'proveedor', 'costo', 'puso', 'cliente', 'venta', 'fecha_venta', 'cobro', 'forma_pago', 'credito_dias', 'cobrado_en', 'util_daniel', 'utilidad',
   'de', 'trabajo_id', 'daniel_debe', 'pintuley_debe', 'notas'];
 const ETIQ = { fecha: 'Fecha', concepto: 'Qué', cantidad: 'Cantidad', proveedor: 'Se le compró a', costo: 'Costo', puso: 'Puso la plata', cliente: 'Cliente',
-  venta: 'Venta', fecha_venta: 'Fecha de venta', cobro: 'Recibió la venta', credito_dias: 'Crédito (días)', cobrado_en: 'Pagó el cliente', util_daniel: 'Ganancia de Daniel', utilidad: 'Utilidad', de: 'El gasto es de',
+  venta: 'Venta', fecha_venta: 'Fecha de venta', cobro: 'Recibió la venta', forma_pago: 'Forma de pago', credito_dias: 'Crédito (días)', cobrado_en: 'Pagó el cliente', util_daniel: 'Ganancia de Daniel', utilidad: 'Utilidad', de: 'El gasto es de',
   trabajo_id: 'Instalación', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', notas: 'Notas' };
 const DINERO = new Set(['costo', 'venta', 'util_daniel', 'utilidad', 'daniel_debe', 'pintuley_debe']);
 
@@ -36,6 +36,7 @@ function armar(b, tipo) {
     venta: vendido ? Math.round(Number(b.venta)) : null,
     fecha_venta: vendido ? txt('fecha_venta') : null,
     cobro, credito_dias: credito, cobrado_en,
+    forma_pago: vendido && !credito && ['Transferencia', 'Efectivo'].includes(b.forma_pago) ? b.forma_pago : null,
     util_daniel: c.util_daniel, utilidad: c.utilidad,
     de: tipo === 'gasto' ? (['Pintuley', 'Daniel', 'Mitad'].includes(b.de) ? b.de : 'Pintuley') : null,
     trabajo_id: tipo === 'gasto' && Number(b.trabajo_id) > 0 ? Number(b.trabajo_id) : null,
