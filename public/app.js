@@ -533,7 +533,7 @@ function cardMov(m) {
         <tr><td>Compra</td><td>${pesos(m.costo)}${m.proveedor ? ` · a ${esc(m.proveedor)}` : ''}</td></tr>
         <tr><td>Puso la plata</td><td>${esc(m.puso)}</td></tr>
         <tr><td>Venta</td><td>${m.venta ? `${pesos(m.venta)} · ${fechaCO(m.fecha_venta)}${m.cliente ? ` · ${esc(m.cliente)}` : ''}` : 'Todavía sin vender'}</td></tr>
-        ${m.venta ? `<tr><td>Recibió la plata</td><td>${esc(m.cobro)}</td></tr>
+        ${m.venta ? `<tr><td>Recibió la plata</td><td>${esc(m.cobro)}${m.forma_pago ? ` · ${esc(m.forma_pago)}` : ''}</td></tr>
         <tr><td>Utilidad</td><td class="num">${pesos(m.utilidad)}</td></tr>
         <tr><td>Para Pintuley</td><td class="num">${pesos(m.utilidad - m.util_daniel)}</td></tr>
         <tr><td>Para Daniel</td><td class="num">${pesos(m.util_daniel)}</td></tr>` : ''}`}
@@ -606,10 +606,11 @@ function vFormMov() {
       <label>¿A quién se le vendió?<input name="cliente" value="${esc(m.cliente)}" list="l-cliente" autocomplete="off"></label>
       <div class="grid2"><label>Valor de la venta<input name="venta" inputmode="numeric" data-dinero value="${fmtInput(m.venta)}" placeholder="$"></label>
       <label>Fecha de la venta<input type="date" name="fecha_venta" value="${m.fecha_venta || hoy()}"></label></div>
-      <input type="hidden" name="formapago" value="${m.credito_dias ? 'credito' : 'contado'}">
+      <input type="hidden" name="formapago" value="${m.credito_dias ? 'credito' : (m.forma_pago || '')}">
       <div class="quien"><span class="mut small">¿Cómo paga el cliente?</span>
-        <button type="button" class="chip" data-acc="formapago" data-q="contado" aria-pressed="${!m.credito_dias}">De contado</button>
-        <button type="button" class="chip" data-acc="formapago" data-q="credito" aria-pressed="${!!m.credito_dias}">A crédito</button></div>
+        <button type="button" class="chip" data-acc="formapago" data-q="Transferencia" aria-pressed="${!m.credito_dias && m.forma_pago === 'Transferencia'}">Transferencia</button>
+        <button type="button" class="chip" data-acc="formapago" data-q="Efectivo" aria-pressed="${!m.credito_dias && m.forma_pago === 'Efectivo'}">Efectivo</button>
+        <button type="button" class="chip" data-acc="formapago" data-q="credito" aria-pressed="${!!m.credito_dias}">Crédito</button></div>
       <label id="diascredito" ${m.credito_dias ? '' : 'hidden'}>¿A cuántos días?<input name="credito_dias" inputmode="numeric" value="${esc(m.credito_dias || '')}" placeholder="Ej: 30"></label>
       <div id="quiencobro" ${m.credito_dias && !m.cobrado_en ? 'hidden' : ''}>${chipsCampo('cobro', [['Daniel'], ['Pintuley'], ['David']], m.cobro || 'Pintuley', '¿A quién le entró la plata?')}</div>
       <label>¿Cuánto de la ganancia le toca a Daniel?<input name="util_daniel" inputmode="numeric" data-dinero value="${fmtInput(m.util_daniel)}" placeholder="$0 (vacío = nada)"></label>
@@ -631,6 +632,7 @@ function leerMov() {
     cliente: vendido ? v('cliente') : '', venta: vendido ? digitos(v('venta')) : null, fecha_venta: vendido ? v('fecha_venta') : null,
     credito_dias: vendido && v('formapago') === 'credito' ? digitos(v('credito_dias')) || null : null,
     // A crédito, la plata se registra después con "Registrar pago" (salvo que ya se haya cobrado).
+    forma_pago: vendido && v('formapago') && v('formapago') !== 'credito' ? v('formapago') : null,
     cobro: !vendido ? null : v('formapago') === 'credito' && !S.editMov?.cobrado_en ? null : v('cobro'),
     cobrado_en: S.editMov?.cobrado_en || null, util_daniel: vendido ? digitos(v('util_daniel')) : 0, notas: v('notas'), motivo: v('motivo'),
   };
@@ -781,12 +783,13 @@ const filaPago = (p = { monto: '', a: 'Daniel' }) => `<div class="pago"><input i
       <input type="hidden" data-pa value="${esc(p.a || 'Daniel')}"><input type="hidden" data-pfecha value="${esc(p.fecha || '')}">
       <button type="button" class="ghost" data-acc="quitarpago" aria-label="Quitar pago">✕</button>
       <div class="quien"><span class="mut small">¿Quién lo recibió?</span>${QUIENES.map(q => `<button type="button" class="chip" data-acc="pagoa" data-q="${q}" aria-pressed="${q === (p.a || 'Daniel')}">${q}</button>`).join('')}</div>
-      ${formaHtml(p.forma, p.ref)}</div>`;
+      ${formaHtml(p.forma, p.ref, true)}</div>`;
 // Efectivo o banco; si es banco, la referencia. Sirve en pagos y abonos.
-function formaHtml(forma = 'Banco', ref = '') {
+function formaHtml(forma = 'Transferencia', ref = '', credito = false) {
+  if (forma === 'Banco') forma = 'Transferencia';
   return `<div class="forma"><input type="hidden" data-pforma name="forma" value="${esc(forma)}">
-    <div class="quien"><span class="mut small">¿Cómo pagó?</span>${['Banco', 'Efectivo'].map(x => `<button type="button" class="chip" data-acc="forma" data-q="${x}" aria-pressed="${x === forma}">${x === 'Banco' ? '🏦 Banco' : '💵 Efectivo'}</button>`).join('')}</div>
-    <input data-pref name="ref" value="${esc(ref)}" placeholder="Referencia de la transferencia" autocomplete="off" ${forma === 'Banco' ? '' : 'hidden'}></div>`;
+    <div class="quien"><span class="mut small">¿Cómo pagó?</span>${['Transferencia', 'Efectivo', ...(credito ? ['Crédito'] : [])].map(x => `<button type="button" class="chip" data-acc="forma" data-q="${x}" aria-pressed="${x === forma}">${x}</button>`).join('')}</div>
+    <input data-pref name="ref" value="${esc(ref)}" placeholder="Referencia de la transferencia" autocomplete="off" ${forma === 'Transferencia' ? '' : 'hidden'}></div>`;
 }
 
 function vForm() {
@@ -846,13 +849,15 @@ function vForm() {
 
 function leerForm() {
   const f = $('#ftrabajo'), v = n => f.elements[n]?.value ?? '';
-  const pagos = [...f.querySelectorAll('.pago')].map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value, fecha: $('[data-pfecha]', r)?.value || undefined, forma: $('[data-pforma]', r)?.value, ref: $('[data-pref]', r)?.value }))
+  const filas = [...f.querySelectorAll('.pago')];
+  const aCredito = filas.filter(r => $('[data-pforma]', r)?.value === 'Crédito').reduce((s, r) => s + digitos($('[data-pmonto]', r).value), 0);
+  const pagos = filas.filter(r => $('[data-pforma]', r)?.value !== 'Crédito').map(r => ({ monto: digitos($('[data-pmonto]', r).value), a: $('[data-pa]', r).value, fecha: $('[data-pfecha]', r)?.value || undefined, forma: $('[data-pforma]', r)?.value, ref: $('[data-pref]', r)?.value }))
     .filter(p => p.monto > 0);
   const md = v('m_daniel'), mp = v('m_pintuley');
   return {
     etapa: v('etapa'), fecha: v('fecha'), hora: v('hora'),
     fecha_limite: v('etapa') === 'aprobado' ? (Number(v('dias')) > 1 && v('fecha') ? masDias(v('fecha'), Number(v('dias')) - 1) : null) : (S.editando?.fecha_limite || null), cliente: v('cliente'), ubicacion: v('ubicacion'), tipo: v('tipo'), trabajo: v('trabajo'),
-    valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')), credito_dias: digitos(v('credito_dias')) || null,
+    valor_total: digitos(v('valor_total')), pagos, saldo_cliente: digitos(v('saldo_cliente')) + aCredito, credito_dias: digitos(v('credito_dias')) || null,
     deuda_manual: (md || mp) ? { daniel_debe: digitos(md), pintuley_debe: digitos(mp) } : null,
     deuda_nota: v('deuda_nota'), notas: v('notas'), motivo: v('motivo'),
     parte_daniel_manual: v('util') === 'manual' && v('parte_daniel_m').trim() ? digitos(v('parte_daniel_m')) : null,
@@ -1003,9 +1008,9 @@ document.addEventListener('click', async e => {
       const box = el.closest('.forma');
       $('[data-pforma]', box).value = el.dataset.q;
       box.querySelectorAll('[data-acc=forma]').forEach(b => b.setAttribute('aria-pressed', b === el));
-      $('[data-pref]', box).hidden = el.dataset.q !== 'Banco';
-      if (el.dataset.q === 'Banco') $('[data-pref]', box).focus();
-      S.sucio = true;
+      $('[data-pref]', box).hidden = el.dataset.q !== 'Transferencia';
+      if (el.dataset.q === 'Transferencia') $('[data-pref]', box).focus();
+      S.sucio = true; if (el.closest('#ftrabajo')) actualizarCalc();
     }
     if (acc === 'agdia') { S.agDia = el.dataset.q; S.cierre = null; render(); }
     if (acc === 'agmes') { S.agMes += Number(el.dataset.q); render(); }

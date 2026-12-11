@@ -140,8 +140,8 @@ export default conSesion(async (req, res, u) => {
         if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
         const ya = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
         if (ya + monto > antes.valor_total) return responder(res, 400, { error: `Con este abono se pasa del valor cotizado (${pesos(antes.valor_total)}). Ya van ${pesos(ya)}.` });
-        const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Banco', ref = String(req.body?.ref || '').trim().slice(0, 40);
-        pagos.push({ monto, a, fecha: f, forma, ...(forma === 'Banco' && ref ? { ref } : {}) });
+        const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Transferencia', ref = String(req.body?.ref || '').trim().slice(0, 40);
+        pagos.push({ monto, a, fecha: f, forma, ...(forma === 'Transferencia' && ref ? { ref } : {}) });
         return cambiar({ pagos }, `registró abono de ${pesos(monto)} a ${a}`);
       }
       const i = Number(req.body?.i);
@@ -157,8 +157,8 @@ export default conSesion(async (req, res, u) => {
       if (monto > antes.saldo_cliente) return responder(res, 400, { error: `El cliente solo debe ${pesos(antes.saldo_cliente)}.` });
       if (!QUIEN.has(a)) return responder(res, 400, { error: 'Indica a quién le entró la plata.' });
       if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
-      const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Banco', ref = String(req.body?.ref || '').trim().slice(0, 40);
-      const pagos = [...(antes.pagos || []), { monto, a, fecha: f, forma, ...(forma === 'Banco' && ref ? { ref } : {}) }];
+      const forma = req.body?.forma === 'Efectivo' ? 'Efectivo' : 'Transferencia', ref = String(req.body?.ref || '').trim().slice(0, 40);
+      const pagos = [...(antes.pagos || []), { monto, a, fecha: f, forma, ...(forma === 'Transferencia' && ref ? { ref } : {}) }];
       const c = calcular({ valor_total: antes.valor_total, pagos, saldo_cliente: antes.saldo_cliente - monto,
         parte_daniel_manual: antes.utilidad_manual ? antes.parte_daniel : null,
         deuda_manual: antes.deuda_tipo === 'manual' ? { daniel_debe: antes.daniel_debe, pintuley_debe: antes.pintuley_debe } : null });
