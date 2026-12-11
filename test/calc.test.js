@@ -88,3 +88,15 @@ test('sumarDias', () => {
   assert.equal(sumarDias('2026-12-10', 30), '2027-01-09');
   assert.equal(sumarDias('2026-02-15', 15), '2026-03-02');
 });
+import { sistemaMov, sistemaTrabajo } from '../lib/calc.js';
+test('sistema Pintuley', () => {
+  assert.equal(sistemaMov({ tipo: 'venta' }).pct, 25);
+  assert.equal(sistemaMov({ tipo: 'venta', num_compra: 'C-1' }).pct, 50);
+  let r = sistemaMov({ tipo: 'venta', num_compra: 'C-1', venta: 1480000 });
+  assert.equal(r.pct, 75); assert.deepEqual(r.faltan.map(f => f.campo), ['venta']);
+  assert.equal(sistemaMov({ tipo: 'venta', num_compra: 'C-1', venta: 1, num_venta: 'V-1' }).pct, 100);
+  assert.equal(sistemaMov({ tipo: 'gasto' }).pct, 50);
+  assert.equal(sistemaMov({ tipo: 'gasto', num_compra: 'G-1' }).pct, 100);
+  assert.deepEqual(sistemaTrabajo({ etapa: 'aprobado' }).faltan, []);
+  assert.deepEqual(sistemaTrabajo({ etapa: 'facturado', factura_num: 'FE-1' }).faltan.map(f => f.campo), ['compra_daniel']);
+});

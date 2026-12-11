@@ -122,6 +122,25 @@ export function resumenMov(m) {
   ].join('\n');
 }
 
+// Sistema Pintuley: qué tan metido está en el sistema y qué números faltan.
+// Compra y venta: 25% registrada, 50% compra en sistema, 75% vendida, 100% venta en sistema. Gasto: 50% / 100%.
+export function sistemaMov(m) {
+  if (m.tipo === 'gasto') return { pct: m.num_compra ? 100 : 50, faltan: m.num_compra ? [] : [{ campo: 'compra', txt: 'N° de gasto' }] };
+  const pct = 25 * (1 + !!m.num_compra + !!m.venta + !!(m.venta && m.num_venta));
+  const faltan = [];
+  if (!m.num_compra) faltan.push({ campo: 'compra', txt: 'N° de compra' });
+  if (m.venta && !m.num_venta) faltan.push({ campo: 'venta', txt: 'N° de venta' });
+  return { pct, faltan };
+}
+// Instalación (ya hecha): N° de factura de Pintuley y N° de compra a Daniel.
+export function sistemaTrabajo(t) {
+  if (!t || t.etapa === 'aprobado') return { faltan: [] };
+  const faltan = [];
+  if (!t.factura_num) faltan.push({ campo: 'factura', txt: 'N° de factura' });
+  if (!t.num_compra_daniel) faltan.push({ campo: 'compra_daniel', txt: 'N° de compra a Daniel' });
+  return { faltan };
+}
+
 // "10% ($300.000)" o "$300.000 (manual)"
 export function utilTxt(t) {
   return t.utilidad_manual ? `${pesos(t.utilidad)} (manual)` : `${t.pct_utilidad}% (${pesos(t.utilidad)})`;

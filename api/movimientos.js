@@ -50,7 +50,8 @@ function diff(antes, despues) {
 }
 
 export default conSesion(async (req, res, u) => {
-  if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
+  const sistema = req.method === 'PATCH' && req.body?.accion === 'sistema';
+  if (!puede(u, 'registrar') && !(sistema && puede(u, 'facturar'))) return responder(res, 403, { error: 'No tienes permiso.' });
   const id = Number(req.query.id) || null;
 
   if (req.method === 'POST') {
@@ -89,6 +90,21 @@ export default conSesion(async (req, res, u) => {
     const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
       body: { ...fila, actualizado_por: u.nombre, actualizado_en: new Date().toISOString() } });
     await log('movimientos', id, 'registró el pago del cliente', u.nombre, cambios, null);
+    return responder(res, 200, { movimiento: m });
+  }
+
+  // Sistema Pintuley: el número que da el sistema al meter la compra (o el gasto) y la venta.
+  if (req.method === 'PATCH' && req.body?.accion === 'sistema') {
+    if (!puede(u, 'facturar')) return responder(res, 403, { error: 'No tienes permiso.' });
+    const campo = req.body.campo === 'venta' ? 'venta' : 'compra';
+    const num = String(req.body.numero || '').trim().slice(0, 40);
+    if (!num) return responder(res, 400, { error: 'Escribe el número.' });
+    if (campo === 'venta' && (antes.tipo !== 'venta' || !antes.venta)) return responder(res, 400, { error: 'Todavía no se ha vendido.' });
+    const k = campo === 'venta' ? 'num_venta' : 'num_compra';
+    const nombre = antes.tipo === 'gasto' ? 'N° de gasto' : campo === 'venta' ? 'N° de venta' : 'N° de compra';
+    const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
+      body: { [k]: num, [`${campo}_sis_por`]: u.nombre, [`${campo}_sis_en`]: new Date().toISOString() } });
+    await log('movimientos', id, `metió al sistema Pintuley (${nombre})`, u.nombre, [{ campo: nombre, antes: antes[k] || '', despues: num }], null);
     return responder(res, 200, { movimiento: m });
   }
 
