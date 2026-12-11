@@ -1,4 +1,4 @@
-import { calcular, calcularMov, sumarDias, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
+import { calcular, calcularMov, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -123,6 +123,7 @@ function vTablero() {
     </div>
     ${porHacerHtml()}
     ${porCobrarHtml()}
+    ${faltaSistemaHtml()}
     ${filtroHtml()}
     <h2>Trabajos <span class="mut small">(${k.tr.length} · ${k.pendFact} sin facturar)</span></h2>
     ${k.tr.length ? k.tr.map(cardTrabajo).join('') : `<div class="empty">No hay trabajos en estas fechas.</div>`}
@@ -309,6 +310,7 @@ function accionesEtapa(t) {
       <button class="sm ghost">Cambiar fecha</button></form>` : ''}`;
   if (t.etapa === 'instalado') return puede('facturar') ? `<form class="paso" id="fpaso" data-paso="facturar" data-id="${id}">
       <label>Número de factura de Pintuley (valor ${pesos(t.valor_total)})<input name="factura_num" required autocomplete="off" placeholder="Ej: FE-1234"></label>
+      <label>N° de compra a Daniel en el sistema (si ya lo tienes)<input name="num_compra_daniel" autocomplete="off" placeholder="Ej: FC-567"></label>
       <button class="sm pri">🔋 Facturar (75%)</button></form>` : '';
   if (t.etapa === 'facturado') return `
     ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="cargar" data-id="${id}"><div class="mut small">${deuda}</div>
@@ -334,7 +336,7 @@ function cardTrabajo(t) {
     <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
     <div class="l2">${t.etapa === 'aprobado' ? `<b class="${fin(t) < hoy() && !hechoPend(t) ? 'atras' : ''}">${t.fecha_limite ? `Plazo: ${lapsoTxt(t)}` : `Toca ir: ${fechaCO(t.fecha)}`}${t.hora ? ` · ${horaTxt(t.hora)}` : ''}</b>` : fechaCO(t.fecha)} · ${esc(t.ubicacion)}${t.tipo ? ` · ${esc(t.tipo)}` : ''}</div>
     <div class="l3">${bateria(t)}${hechoPend(t) ? '<span class="tag v">✅ Ya se hizo, falta registrar el pago</span>' : ''}${t.etapa === 'aprobado' ? abonadoTxt(t) : ''}${reprog(t).length ? `<span class="tag w">Reprogramado ${reprog(t).length} ${reprog(t).length === 1 ? 'vez' : 'veces'}</span>` : ''}
-      ${t.etapa === 'aprobado' || t.etapa === 'cargado' ? '' : deudaTxt(t)}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>${t.credito_dias ? `<span class="tag b">Crédito: vence ${fechaCO(sumarDias(t.fecha, t.credito_dias))}</span>` : ''}` : ''}</div>
+      ${t.etapa === 'aprobado' || t.etapa === 'cargado' ? '' : deudaTxt(t)}${t.etapa !== 'aprobado' && !t.num_compra_daniel ? '<span class="tag w">Falta N° compra a Daniel</span>' : ''}${t.saldo_cliente ? `<span class="tag w">Cliente debe ${pesos(t.saldo_cliente)}</span>${t.credito_dias ? `<span class="tag b">Crédito: vence ${fechaCO(sumarDias(t.fecha, t.credito_dias))}</span>` : ''}` : ''}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         <tr><td>Trabajo</td><td>${esc([t.tipo, t.trabajo].filter(Boolean).join(' – ') || '—')}</td></tr>
@@ -349,10 +351,11 @@ function cardTrabajo(t) {
         ${t.notas ? `<tr><td>Notas</td><td>${esc(t.notas)}</td></tr>` : ''}
         ${t.fecha_programada && t.etapa !== 'aprobado' ? `<tr><td>${t.fecha_limite ? 'Plazo' : 'Fecha programada'}</td><td>${t.fecha_limite ? `del ${fechaCO(t.fecha_programada)} al ${fechaCO(t.fecha_limite)}` : fechaCO(t.fecha_programada)}</td></tr>` : ''}
         ${t.factura_num ? `<tr><td>Factura Pintuley</td><td>${esc(t.factura_num)} · ${fechaCO(t.facturado_en)} · ${esc(t.facturado_por)}</td></tr>` : ''}
+        ${t.etapa !== 'aprobado' ? `<tr><td>N° compra a Daniel</td><td>${t.num_compra_daniel ? `${esc(t.num_compra_daniel)} · ${esc(t.compra_daniel_por)}` : '<span class="tag w">Falta</span>'}</td></tr>` : ''}
         ${t.cargado_en ? `<tr><td>Cuadrado con Daniel</td><td>${fechaCO(t.cargado_en)} · ${esc(t.cargado_por)}</td></tr>` : ''}
         <tr><td>Registró</td><td>${esc(t.creado_por)}${t.actualizado_por ? ` · último cambio: ${esc(t.actualizado_por)}` : ''}</td></tr>
       </table>
-      <div class="pasos">${accionesEtapa(t)}${puede('agenda') ? `<form class="agnota" data-id="${t.id}"><label>Nota del día a día<input name="nota" autocomplete="off" placeholder="Ej: el cliente pidió cambiar la toma" required></label><button class="sm ghost">Guardar nota</button></form>` : ''}</div>
+      <div class="pasos">${accionesEtapa(t)}${t.etapa !== 'aprobado' && t.etapa !== 'instalado' && !t.num_compra_daniel && puede('facturar') ? formSis('t', t.id, { campo: 'compra_daniel', txt: 'N° de compra a Daniel (sistema Pintuley)' }) : ''}${puede('agenda') ? `<form class="agnota" data-id="${t.id}"><label>Nota del día a día<input name="nota" autocomplete="off" placeholder="Ej: el cliente pidió cambiar la toma" required></label><button class="sm ghost">Guardar nota</button></form>` : ''}</div>
       <pre>${esc(resumen(t))}</pre>
       <div class="acts">
         <button class="sm" data-acc="copiar" data-id="${t.id}">Copiar resumen</button>
@@ -362,6 +365,44 @@ function cardTrabajo(t) {
       ${hist.length ? `<h3 style="margin-top:14px;font-size:15px">Cambios</h3>${listaHist(hist)}` : ''}
     </div>` : ''}
   </article>`;
+}
+
+/* ---------- SISTEMA PINTULEY (números del sistema y lo que falta por meter) ---------- */
+function bateriaSis(m) {
+  const { pct } = sistemaMov(m);
+  const nom = pct === 100 ? 'Todo en sistema' : 'Sistema Pintuley';
+  return `<span class="bat p${pct}" title="Sistema Pintuley ${pct}%"><span class="cel"><span style="width:${pct}%"></span></span>${pct}% ${nom}</span>`;
+}
+// Formulario corto para escribir el número que dio el sistema.
+function formSis(kind, id, f) {
+  return `<form class="fsis" data-kind="${kind}" data-id="${id}" data-campo="${f.campo}"><label>${esc(f.txt)}<input name="numero" required autocomplete="off" placeholder="El número que dio el sistema"></label><button class="sm pri">Guardar</button></form>`;
+}
+function faltaSistema() {
+  const xs = [];
+  for (const t of S.datos?.trabajos || []) {
+    const { faltan } = sistemaTrabajo(t);
+    if (faltan.length) xs.push({ kind: 't', id: t.id, k: `t${t.id}`, titulo: t.cliente, sub: `Instalación · ${fechaCO(t.fecha)} · ${pesos(t.valor_total)}`, faltan, t });
+  }
+  for (const m of S.datos?.movimientos || []) {
+    const { faltan } = sistemaMov(m);
+    if (faltan.length) xs.push({ kind: 'm', id: m.id, k: `m${m.id}`, titulo: `${m.cantidad ? `${m.cantidad} ` : ''}${m.concepto}`, sub: `${m.tipo === 'gasto' ? 'Gasto' : 'Compra y venta'} · ${fechaCO(m.fecha)} · ${pesos(m.tipo === 'gasto' ? m.costo : m.venta || m.costo)}`, faltan });
+  }
+  return xs;
+}
+function faltaSistemaHtml() {
+  const xs = faltaSistema();
+  if (!xs.length) return '';
+  const ab = S.verFalta;
+  return `<h2>Falta meter al sistema <span class="mut small">(${xs.length})</span></h2>
+    ${!ab ? `<div class="card sis"><div class="mut small">${xs.slice(0, 3).map(x => `${esc(x.titulo)}: falta ${x.faltan.map(f => f.txt).join(' y ')}`).join('<br>')}${xs.length > 3 ? `<br>y ${xs.length - 3} más…` : ''}</div>
+      <div class="acts"><button class="sm pri" data-acc="verfalta">Ver todo y escribir los números</button></div></div>`
+    : `${xs.map(x => `<div class="card sis"><div class="l1 row" style="justify-content:space-between"><b>${esc(x.titulo)}</b></div>
+      <div class="mut small">${esc(x.sub)}</div>
+      <div class="l3">${x.faltan.map(f => `<span class="tag w">Falta ${esc(f.txt)}</span>`).join('')}</div>
+      ${puede('facturar') ? x.faltan.map(f => f.campo === 'factura'
+        ? (x.t.etapa === 'instalado' ? `<form class="paso" data-paso="facturar" data-id="${x.id}"><label>N° de factura<input name="factura_num" required autocomplete="off" placeholder="Ej: FE-1234"></label><button class="sm pri">Guardar (pasa a 75% facturado)</button></form>` : '')
+        : formSis(x.kind, x.id, f)).join('') : ''}</div>`).join('')}
+      <div class="acts"><button class="sm ghost" data-acc="verfalta">Ocultar</button></div>`}`;
 }
 
 /* ---------- COMPRAS, VENTAS Y GASTOS ---------- */
@@ -378,7 +419,7 @@ function cardMov(m) {
   return `<article class="card job" data-abrirmov="${m.id}">
     <div class="l1"><div class="cli">${gasto ? '🧾' : '📦'} ${m.cantidad ? `${m.cantidad} ` : ''}${esc(m.concepto)}</div><div class="tot num">${pesos(gasto ? m.costo : m.venta || m.costo)}</div></div>
     <div class="l2">${fechaCO(m.fecha)} · ${gasto ? `Gasto · lo pagó ${esc(m.puso)}` : `Compra ${pesos(m.costo)}${m.proveedor ? ` a ${esc(m.proveedor)}` : ''}${m.venta ? ` · vendido a ${esc(m.cliente || '—')}` : ''}`}</div>
-    <div class="l3">${gasto ? '<span class="tag m">Gasto</span>' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : '<span class="tag w">Sin vender</span>'}${deudaMovTxt(m)}</div>
+    <div class="l3">${bateriaSis(m)}${gasto ? '' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : '<span class="tag w">Sin vender</span>'}${deudaMovTxt(m)}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         ${gasto ? `
@@ -393,9 +434,12 @@ function cardMov(m) {
         <tr><td>Utilidad</td><td class="num">${pesos(m.utilidad)}</td></tr>
         <tr><td>Para Pintuley</td><td class="num">${pesos(m.utilidad - m.util_daniel)}</td></tr>
         <tr><td>Para Daniel</td><td class="num">${pesos(m.util_daniel)}</td></tr>` : ''}`}
+        <tr><td>${gasto ? 'N° de gasto' : 'N° de compra'} (sistema)</td><td>${m.num_compra ? `${esc(m.num_compra)} · ${esc(m.compra_sis_por)}` : '<span class="tag w">Falta</span>'}</td></tr>
+        ${!gasto && m.venta ? `<tr><td>N° de venta (sistema)</td><td>${m.num_venta ? `${esc(m.num_venta)} · ${esc(m.venta_sis_por)}` : '<span class="tag w">Falta</span>'}</td></tr>` : ''}
         ${m.notas ? `<tr><td>Notas</td><td>${esc(m.notas)}</td></tr>` : ''}
         <tr><td>Registró</td><td>${esc(m.creado_por)}${m.actualizado_por ? ` · último cambio: ${esc(m.actualizado_por)}` : ''}</td></tr>
       </table>
+      ${puede('facturar') ? sistemaMov(m).faltan.map(f => formSis('m', m.id, f)).join('') : ''}
       <pre>${esc(resumenMov(m))}</pre>
       <div class="acts">
         <button class="sm" data-acc="copiarmov" data-id="${m.id}">Copiar resumen</button>
@@ -763,6 +807,7 @@ document.addEventListener('click', async e => {
   const mv = (S.datos?.movimientos || []).find(x => x.id === id);
   try {
     if (acc === 'regtipo') { S.regTipo = el.dataset.q; render(); return; }
+    if (acc === 'verfalta') { S.verFalta = !S.verFalta; render(); return; }
     if (acc === 'cobrar') { S.cobrando = el.dataset.q; render(); return; }
     if (acc === 'nocobrar') { S.cobrando = null; render(); return; }
     if (acc === 'dias') { const f = el.closest('form'); f.credito_dias.value = el.dataset.q; S.sucio = true; }
@@ -1016,6 +1061,15 @@ document.addEventListener('submit', async e => {
       S.editMov = null; S.vender = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
+  if (f.classList.contains('fsis')) {
+    const id = Number(f.dataset.id), kind = f.dataset.kind, campo = f.dataset.campo, numero = f.numero.value;
+    try {
+      btn.disabled = true;
+      if (kind === 't') await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body: { accion: 'compra_daniel', numero } });
+      else await api(`/api/movimientos?id=${id}`, { method: 'PATCH', body: { accion: 'sistema', campo, numero } });
+      await cargar(); toast('✅ Número guardado. Ya quedó en el sistema Pintuley.', 6000);
+    } catch (x) { toast(x.message); btn.disabled = false; }
+  }
   if (f.classList.contains('fcobro')) {
     const id = Number(f.dataset.id), kind = f.dataset.kind;
     try {
@@ -1032,7 +1086,7 @@ document.addEventListener('submit', async e => {
       if (paso === 'reprogramar' && !f.elements.motivo.value) return toast('Toca por qué se cambia la fecha.');
       btn.disabled = true;
       const body = { accion: paso };
-      for (const k of ['fecha', 'factura_num', 'motivo', 'nota', 'a', 'forma', 'ref']) if (f.elements[k]) body[k] = f.elements[k].value;
+      for (const k of ['fecha', 'factura_num', 'num_compra_daniel', 'motivo', 'nota', 'a', 'forma', 'ref']) if (f.elements[k]) body[k] = f.elements[k].value;
       if (f.elements.monto) body.monto = digitos(f.elements.monto.value);
       await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body });
       S.abierto = id; await cargar();
