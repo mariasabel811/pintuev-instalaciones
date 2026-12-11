@@ -156,3 +156,10 @@ header.top .brand{font-size:20px}
 .caja .s{font-size:13px}
 i.ev{background:var(--blu)}
 .card.ev{border-left:3px solid var(--blu)}
+
+/* Estado de cuenta con Daniel */
+.estado{align-items:start}
+.estado h3{display:flex;justify-content:space-between;gap:8px;margin:12px 0 8px;font-size:16px}
+.card.cmp{opacity:.62}
+.wrap .hero{margin:6px 0 12px}
+@media (max-width:640px){.estado{grid-template-columns:1fr}}

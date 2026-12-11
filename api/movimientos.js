@@ -95,6 +95,9 @@ export default conSesion(async (req, res, u) => {
   const [antes] = await sb(`movimientos?id=eq.${id}&borrado=eq.false`);
   if (!antes) return responder(res, 404, { error: 'No existe o ya fue borrado.' });
 
+  // Lo que ya quedó saldado en un cruce no se toca hasta deshacer el cruce. Los números del sistema sí se pueden poner.
+  if (antes.cruce_id && req.body?.accion !== 'sistema') return responder(res, 400, { error: 'Ya está saldado en un cruce de cuentas. Primero deshaz el cruce (Cuadres).' });
+
   if (req.method === 'PUT') {
     // Solo se puede partir una compra que todavía no tiene venta.
     const { fila, errores, resto } = armar({ ...(req.body || {}), comision_pagada_en: antes.comision_pagada_en, comision_pagada_por: antes.comision_pagada_por }, antes.tipo, antes.tipo === 'venta' && !antes.venta);

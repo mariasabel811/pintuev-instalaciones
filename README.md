@@ -15,7 +15,7 @@ App web para el celular donde David registra las instalaciones de Daniel, Juan m
 
 ## Puesta en marcha
 
-1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `supabase/02-usuarios.sql`, `supabase/03-tipos-trabajo.sql`, `supabase/04-etapas.sql`, `supabase/05-abonos-reprogramaciones.sql`, `supabase/06-utilidad-manual.sql`, `supabase/07-agenda.sql`, `supabase/08-plazos.sql`, `supabase/09-compras-gastos.sql`, `supabase/10-sistema-pintuley.sql`, `supabase/11-eventos.sql`, `supabase/12-forma-pago.sql` y después `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
+1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `supabase/02-usuarios.sql`, `supabase/03-tipos-trabajo.sql`, `supabase/04-etapas.sql`, `supabase/05-abonos-reprogramaciones.sql`, `supabase/06-utilidad-manual.sql`, `supabase/07-agenda.sql`, `supabase/08-plazos.sql`, `supabase/09-compras-gastos.sql`, `supabase/10-sistema-pintuley.sql`, `supabase/11-eventos.sql`, `supabase/12-forma-pago.sql`, `supabase/13-ventas-parciales.sql`, `supabase/14-comisiones.sql`, `supabase/15-cruce-cuentas.sql` y después `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
 2. **Vercel**: Add New → Project → importa este repositorio. En Environment Variables agrega:
    - `SUPABASE_URL` (Supabase → Project Settings → API → Project URL)
    - `SUPABASE_SERVICE_ROLE_KEY` (misma pantalla, la clave `service_role`, nunca la pongas en el código)

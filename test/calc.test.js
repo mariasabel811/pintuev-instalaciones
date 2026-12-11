@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calcular, pesos, pagoTxt } from '../lib/calc.js';
+import { calcular, estadoCuenta, pesos, pagoTxt } from '../lib/calc.js';
 
 test('ejemplos del enunciado', () => {
   let r = calcular({ valor_total: 4200000, pagos: [{ monto: 1850000, a: 'Daniel' }, { monto: 2350000, a: 'Daniel' }], saldo_cliente: 0 });
@@ -140,4 +140,57 @@ test('comisiones pendientes por persona', () => {
     { tipo: 'venta', comision_deuda: 0 },
     { tipo: 'venta', comision_deuda: 20000 }]);
   assert.equal(c.total, 70000); assert.deepEqual(c.por, { 'Estefanía': 70000 });
+});
+
+test('pagos repartidos con todo pagado: la deuda sale sola', () => {
+  // $2.000.000: utilidad 15% = 300.000, parte de Daniel 1.700.000. A Daniel le entró 1.000.000: le faltan 700.000.
+  const r = calcular({ valor_total: 2000000, pagos: [{ monto: 1000000, a: 'Daniel' }, { monto: 1000000, a: 'David' }], saldo_cliente: 0 });
+  assert.equal(r.deuda_tipo, 'auto'); assert.equal(r.pintuley_debe, 700000); assert.equal(r.daniel_debe, 0);
+  // Si a Daniel le entró casi todo, es él quien debe.
+  const r2 = calcular({ valor_total: 2000000, pagos: [{ monto: 1900000, a: 'Daniel' }, { monto: 100000, a: 'Pintuley' }], saldo_cliente: 0 });
+  assert.equal(r2.daniel_debe, 200000); assert.equal(r2.pintuley_debe, 0);
+  // Con saldo pendiente no cuenta todavía.
+  const r3 = calcular({ valor_total: 2000000, pagos: [{ monto: 1000000, a: 'Daniel' }], saldo_cliente: 1000000 });
+  assert.equal(r3.deuda_tipo, 'por_definir'); assert.equal(r3.daniel_debe + r3.pintuley_debe, 0);
+});
+
+test('estado de cuenta: comisiones de Daniel se compensan con lo que se le debe', () => {
+  const trabajos = [
+    { id: 1, cliente: 'Víctor', fecha: '2026-12-03', etapa: 'facturado', daniel_debe: 225000, pintuley_debe: 0 },
+    { id: 2, cliente: 'Valentina', fecha: '2026-12-01', etapa: 'instalado', daniel_debe: 420000, pintuley_debe: 0 },
+    { id: 3, cliente: 'Carlos González', fecha: '2026-12-01', etapa: 'instalado', daniel_debe: 165000, pintuley_debe: 0 },
+    { id: 4, cliente: 'Ayura Motor', fecha: '2026-12-10', etapa: 'facturado', daniel_debe: 0, pintuley_debe: 0, saldo_cliente: 4284000 },
+    { id: 5, cliente: 'Jhoany', fecha: '2026-12-12', etapa: 'aprobado', daniel_debe: 0, pintuley_debe: 0 },
+  ];
+  const movimientos = [{ id: 9, tipo: 'venta', concepto: 'convertidores', cantidad: 4, fecha: '2026-12-10', daniel_debe: 0, pintuley_debe: 1095000 }];
+  const e = estadoCuenta({ trabajos, movimientos });
+  assert.equal(e.daniel, 810000); assert.equal(e.pintuley, 1095000);
+  assert.equal(e.neto, -285000); assert.equal(e.activo, 'Pintuley'); assert.equal(e.quien_paga, 'Pintuley'); assert.equal(e.monto, 285000);
+  assert.equal(e.lineas.length, 4);
+  assert.ok(e.lineas.filter(l => l.lado === 'Daniel').every(l => l.estado === 'compensado'));
+  const conv = e.lineas.find(l => l.tipo === 'movimiento');
+  assert.equal(conv.estado, 'parte'); assert.equal(conv.resta, 285000);
+
+  // Ayura paga y le entra a Daniel: 10% de 4.284.000 = 428.400. La cuenta se voltea y los renglones de Daniel se reactivan.
+  trabajos[3].daniel_debe = 428400;
+  const e2 = estadoCuenta({ trabajos, movimientos });
+  assert.equal(e2.neto, 143400); assert.equal(e2.activo, 'Daniel');
+  assert.equal(e2.lineas.find(l => l.tipo === 'movimiento').estado, 'compensado');
+  assert.equal(e2.lineas.filter(l => l.lado === 'Daniel').reduce((s, l) => s + l.resta, 0), 143400);
+
+  // Si Ayura paga a Pintuley: le debemos a Daniel 3.855.600 más.
+  trabajos[3].daniel_debe = 0; trabajos[3].pintuley_debe = 3855600;
+  assert.equal(estadoCuenta({ trabajos, movimientos }).neto, -(285000 + 3855600));
+});
+
+test('estado de cuenta: lo cruzado, lo cuadrado y los pagos sueltos', () => {
+  const trabajos = [{ id: 1, cliente: 'A', fecha: '2026-12-01', etapa: 'cargado', daniel_debe: 100, pintuley_debe: 0 },
+    { id: 2, cliente: 'B', fecha: '2026-12-02', etapa: 'facturado', daniel_debe: 500, pintuley_debe: 0, cruce_id: 7 },
+    { id: 3, cliente: 'C', fecha: '2026-12-03', etapa: 'facturado', daniel_debe: 300, pintuley_debe: 0 }];
+  const cuadres = [{ id: 1, quien_paga: 'Daniel', monto: 100, fecha: '2026-12-01', trabajo_id: 1 }, // del trabajo cuadrado
+    { id: 2, quien_paga: 'Daniel', monto: 50, fecha: '2026-12-05' },                              // pago suelto
+    { id: 3, quien_paga: 'Daniel', monto: 999, fecha: '2026-12-06', cruce_id: 7 }];                 // ya cruzado
+  const e = estadoCuenta({ trabajos, cuadres });
+  assert.equal(e.lineas.length, 2); assert.equal(e.neto, 250);
+  assert.equal(estadoCuenta({}).neto, 0);
 });

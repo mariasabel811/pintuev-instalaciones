@@ -103,6 +103,7 @@ export default conSesion(async (req, res, u) => {
     if (antes.etapa === 'aprobado' && !pasa) delete fila.fecha_programada;
     const plata = ['valor_total', 'pagos', 'saldo_cliente', 'daniel_debe', 'pintuley_debe'].some(k => JSON.stringify(antes[k]) !== JSON.stringify(fila[k]));
     if (plata && antes.etapa === 'facturado') return responder(res, 400, { error: 'Ya está facturado. Para cambiar valores o pagos, primero quita la factura.' });
+    if (plata && antes.cruce_id) return responder(res, 400, { error: 'Ya está saldado en un cruce de cuentas. Para cambiar valores o pagos, primero deshaz el cruce (Cuadres).' });
     if (plata && antes.etapa === 'cargado') return responder(res, 400, { error: 'Ya está cuadrado con Daniel. Para cambiar valores o pagos, primero deshaz el cuadre.' });
     const cambios = diff(antes, fila);
     if (!cambios.length) return responder(res, 200, { trabajo: antes, cambios });
@@ -151,6 +152,7 @@ export default conSesion(async (req, res, u) => {
     }
     if (acc === 'cobro') { // el cliente pagó (todo o parte) lo que tenía pendiente o a crédito
       if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
+      if (antes.cruce_id) return responder(res, 400, { error: 'Ya está saldado en un cruce de cuentas. Primero deshaz el cruce (Cuadres).' });
       if (!['instalado', 'facturado'].includes(antes.etapa)) return responder(res, 400, { error: antes.etapa === 'cargado' ? 'Ya está cuadrado con Daniel. Primero deshaz el cuadre.' : 'Ese trabajo todavía no está instalado.' });
       const monto = Math.round(Number(req.body?.monto) || 0), a = req.body?.a, f = String(req.body?.fecha || '');
       if (monto <= 0) return responder(res, 400, { error: 'Escribe cuánto pagó el cliente.' });
@@ -196,7 +198,7 @@ export default conSesion(async (req, res, u) => {
       if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
       const quien = antes.daniel_debe > 0 ? 'Daniel' : antes.pintuley_debe > 0 ? 'Pintuley' : null;
       const monto = quien === 'Daniel' ? antes.daniel_debe : antes.pintuley_debe;
-      if (quien) {
+      if (quien && !antes.cruce_id) { // si ya se saldó en un cruce, no se vuelve a registrar el pago
         const [c] = await sb('cuadres', { method: 'POST', prefer: 'return=representation', body: {
           fecha: f, quien_paga: quien, monto, trabajo_id: id, creado_por: u.nombre,
           nota: `${quien === 'Daniel' ? 'Utilidad' : 'Parte de Daniel'} del trabajo de ${antes.cliente}` } });
@@ -220,6 +222,7 @@ export default conSesion(async (req, res, u) => {
 
   if (req.method === 'DELETE') {
     if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso para borrar.' });
+    if (antes.cruce_id) return responder(res, 400, { error: 'Ya está saldado en un cruce de cuentas. Primero deshaz el cruce (Cuadres).' });
     await sb(`trabajos?id=eq.${id}`, { method: 'PATCH', body: { borrado: true, actualizado_por: u.nombre, actualizado_en: ahora } });
     await log('trabajos', id, 'borró', u.nombre, [{ campo: 'Trabajo', antes: `${antes.cliente} · ${pesos(antes.valor_total)}`, despues: 'borrado' }], req.query.motivo);
     return responder(res, 200, { ok: true });
