@@ -1,4 +1,4 @@
-import { calcular, calcularMov, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
+import { calcular, calcularMov, partirCompra, grupoCompra, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -172,12 +172,22 @@ function vProyectos() {
   </div>`;
 }
 
+// Lo comprado que todavía no se vende, con su valor al costo.
+function inventarioHtml() {
+  const sin = (S.datos.movimientos || []).filter(m => m.tipo === 'venta' && !m.venta);
+  if (!sin.length) return '';
+  const total = sin.reduce((t, m) => t + Number(m.costo), 0);
+  return `<div class="card"><div class="l1"><div class="cli">📦 En inventario (sin vender)</div><div class="tot num">${pesos(total)}</div></div>
+    ${sin.map(m => `<div class="l2">${m.cantidad ? `${m.cantidad} ` : ''}${esc(m.concepto)} · ${pesos(m.costo)} al costo${m.cantidad > 1 ? ` (${pesos(Math.round(m.costo / m.cantidad))} c/u)` : ''}</div>`).join('')}</div>`;
+}
+
 function vCompras() {
   if (!S.datos) return cargando();
   const k = cuentas(), vs = k.mv.filter(m => m.tipo === 'venta');
   return `<div class="wrap">${filtroHtml()}
     <div class="kpis kpis2"><div class="kpi"><div class="k">Ganancia Pintuley en ventas</div><div class="v num">${pesos(k.utilVentas)}</div></div>
       <div class="kpi"><div class="k">Compras</div><div class="v num">${vs.length}</div></div></div>
+    ${inventarioHtml()}
     ${vs.length ? vs.map(cardMov).join('') : vacio('No hay compras en estas fechas.')}</div>`;
 }
 
@@ -406,6 +416,10 @@ function accionesEtapa(t) {
   const id = t.id, deuda = t.daniel_debe ? `Daniel le paga a Pintuley ${pesos(t.daniel_debe)}` : t.pintuley_debe ? `Pintuley le paga a Daniel ${pesos(t.pintuley_debe)}` : 'No hay plata que pasar';
   if (t.etapa === 'aprobado') return `
     ${puede('registrar') ? `<button class="sm pri" data-acc="instalar" data-id="${id}">⚡ Ya se instaló (50%)</button>` : ''}
+    ${puede('registrar') && hechoPend(t) ? `<form class="paso fcred" data-paso="credito" data-id="${id}"><div><b>Dejar a crédito</b> <span class="mut small">(el cliente queda debiendo ${pesos(Math.max(0, t.valor_total - abonado(t)))})</span></div>
+      <div class="quien"><span class="mut small">¿A cuántos días?</span>${[15, 30, 45, 60].map(n => `<button type="button" class="chip" data-acc="dias" data-q="${n}">${n} días</button>`).join('')}</div>
+      <label>Días de crédito<input name="credito_dias" inputmode="numeric" placeholder="Ej: 30" required></label>
+      <button class="sm pri">Dejar a crédito</button></form>` : ''}
     ${puede('registrar') ? `<form class="paso" id="fpaso" data-paso="abono" data-id="${id}"><label>+ Abono (lo que falta: ${pesos(Math.max(0, t.valor_total - abonado(t)))})<input name="monto" inputmode="numeric" data-dinero placeholder="$" required></label>
       ${chipsQuien()}${formaHtml()}<label>Fecha del abono<input type="date" name="fecha" value="${hoy()}" required></label>
       <button class="sm">Guardar abono</button></form>` : ''}
@@ -519,10 +533,11 @@ function cardMov(m) {
   const ab = S.abre === `m${m.id}`, gasto = m.tipo === 'gasto';
   const hist = S.datos.historial.filter(h => h.tabla === 'movimientos' && h.registro_id === m.id);
   const tr = m.trabajo_id && S.datos.trabajos.find(t => t.id === m.trabajo_id);
+  const gr = gasto ? null : grupoCompra(m, S.datos.movimientos || []);
   return `<article class="card job" data-abrirmov="${m.id}">
     <div class="l1"><div class="cli">${gasto ? '🧾' : '📦'} ${m.cantidad ? `${m.cantidad} ` : ''}${esc(m.concepto)}</div><div class="tot num">${pesos(gasto ? m.costo : m.venta || m.costo)}</div></div>
     <div class="l2">${fechaCO(m.fecha)} · ${gasto ? `Gasto · lo pagó ${esc(m.puso)}` : `Compra ${pesos(m.costo)}${m.proveedor ? ` a ${esc(m.proveedor)}` : ''}${m.venta ? ` · vendido a ${esc(m.cliente || '—')}` : ''}`}</div>
-    <div class="l3">${bateriaSis(m)}${gasto ? '' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : '<span class="tag w">Sin vender</span>'}${deudaMovTxt(m)}</div>
+    <div class="l3">${bateriaSis(m)}${gasto ? '' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : `<span class="tag w">${m.compra_grupo ? 'En inventario' : 'Sin vender'}</span>`}${deudaMovTxt(m)}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         ${gasto ? `
@@ -532,6 +547,7 @@ function cardMov(m) {
         ${tr ? `<tr><td>Instalación</td><td>${esc(tr.cliente)} · ${fechaCO(tr.fecha)}</td></tr>` : ''}` : `
         <tr><td>Compra</td><td>${pesos(m.costo)}${m.proveedor ? ` · a ${esc(m.proveedor)}` : ''}</td></tr>
         <tr><td>Puso la plata</td><td>${esc(m.puso)}</td></tr>
+        ${gr ? `<tr><td>De la misma compra</td><td>${gr.total} en total · vendidas ${gr.vendidas} · quedan ${gr.quedan}${gr.quedan ? ` (${pesos(gr.costoQuedan)} al costo)` : ''}</td></tr>` : ''}
         <tr><td>Venta</td><td>${m.venta ? `${pesos(m.venta)} · ${fechaCO(m.fecha_venta)}${m.cliente ? ` · ${esc(m.cliente)}` : ''}` : 'Todavía sin vender'}</td></tr>
         ${m.venta ? `<tr><td>Recibió la plata</td><td>${esc(m.cobro)}${m.forma_pago ? ` · ${esc(m.forma_pago)}` : ''}</td></tr>
         <tr><td>Utilidad</td><td class="num">${pesos(m.utilidad)}</td></tr>
@@ -603,6 +619,8 @@ function vFormMov() {
       <button type="button" class="chip" data-acc="vendido" data-q="no" aria-pressed="${!vendido}">Todavía no</button>
       <button type="button" class="chip" data-acc="vendido" data-q="si" aria-pressed="${vendido}">Sí</button></div>
     <div id="seccionventa" ${vendido ? '' : 'hidden'}>
+      ${S.editMov?.venta ? '' : `<label>¿Cuántas unidades se vendieron? (vacío = todas)<input name="cant_vendida" inputmode="numeric" placeholder="Ej: 3"></label>
+      <div class="mut small" id="ayudaparcial" style="margin:-4px 0 12px"></div>`}
       <label>¿A quién se le vendió?<input name="cliente" value="${esc(m.cliente)}" list="l-cliente" autocomplete="off"></label>
       <div class="grid2"><label>Valor de la venta<input name="venta" inputmode="numeric" data-dinero value="${fmtInput(m.venta)}" placeholder="$"></label>
       <label>Fecha de la venta<input type="date" name="fecha_venta" value="${m.fecha_venta || hoy()}"></label></div>
@@ -627,7 +645,7 @@ function leerMov() {
   const f = $('#fmov'), v = n => f.elements[n]?.value ?? '';
   const vendido = v('vendido') === 'si';
   return {
-    tipo: f.dataset.tipo, fecha: v('fecha'), concepto: v('concepto'), cantidad: digitos(v('cantidad')) || null, proveedor: v('proveedor'),
+    tipo: f.dataset.tipo, fecha: v('fecha'), concepto: v('concepto'), cantidad: digitos(v('cantidad')) || null, cant_vendida: vendido ? digitos(v('cant_vendida')) || null : null, proveedor: v('proveedor'),
     costo: digitos(v('costo')), puso: v('puso'), de: v('de'), trabajo_id: Number(v('trabajo_id')) || null,
     cliente: vendido ? v('cliente') : '', venta: vendido ? digitos(v('venta')) : null, fecha_venta: vendido ? v('fecha_venta') : null,
     credito_dias: vendido && v('formapago') === 'credito' ? digitos(v('credito_dias')) || null : null,
@@ -640,7 +658,12 @@ function leerMov() {
 
 function actualizarCalcMov() {
   const f = $('#fmov'); if (!f) return;
-  const d = leerMov(), c = calcularMov(d), gasto = d.tipo === 'gasto';
+  const d = leerMov(), gasto = d.tipo === 'gasto';
+  // Venta parcial: la utilidad se calcula solo con el costo de las unidades vendidas.
+  const parte = d.venta && !gasto && !S.editMov?.venta ? partirCompra(d.costo, d.cantidad, d.cant_vendida) : null;
+  const c = calcularMov(parte ? { ...d, costo: parte.costoVendido } : d);
+  const ap = $('#ayudaparcial');
+  if (ap) ap.textContent = parte ? `Costo por unidad: ${pesos(parte.costoUnidad)}. Vendes ${parte.vendidas} (costo ${pesos(parte.costoVendido)}) y quedan ${parte.resto} en inventario (${pesos(parte.costoResto)} al costo).` : '';
   const ayuda = $('#ayudapuso');
   if (ayuda) ayuda.textContent = d.proveedor.trim().toLowerCase() === 'daniel'
     ? (d.puso === 'Daniel' ? 'Se le compró a Daniel y todavía no se le ha pagado: queda la deuda con él.' : 'Se le compró a Daniel y ya se le pagó.')
@@ -1010,7 +1033,18 @@ document.addEventListener('click', async e => {
       box.querySelectorAll('[data-acc=forma]').forEach(b => b.setAttribute('aria-pressed', b === el));
       $('[data-pref]', box).hidden = el.dataset.q !== 'Transferencia';
       if (el.dataset.q === 'Transferencia') $('[data-pref]', box).focus();
-      S.sucio = true; if (el.closest('#ftrabajo')) actualizarCalc();
+      S.sucio = true;
+      if (el.closest('#ftrabajo')) {
+        // Crédito sin monto: lo que falta por pagar pasa a crédito, para no tener que escribirlo.
+        const fila = el.closest('.pago'), m = $('[data-pmonto]', fila), f = $('#ftrabajo');
+        if (el.dataset.q === 'Crédito' && !digitos(m.value)) {
+          const otros = [...f.querySelectorAll('.pago')].filter(r => r !== fila && $('[data-pforma]', r)?.value !== 'Crédito').reduce((t, r) => t + digitos($('[data-pmonto]', r).value), 0);
+          const falta = digitos(f.valor_total.value) - otros - digitos(f.saldo_cliente.value);
+          if (falta > 0) m.value = fmtInput(falta);
+        }
+        actualizarCalc();
+        if (el.dataset.q === 'Crédito' && !$('#credito').hidden) f.credito_dias.focus();
+      }
     }
     if (acc === 'agdia') { S.agDia = el.dataset.q; S.cierre = null; render(); }
     if (acc === 'agmes') { S.agMes += Number(el.dataset.q); render(); }
@@ -1223,6 +1257,20 @@ document.addEventListener('submit', async e => {
       await api(`/api/${kind === 't' ? 'trabajos' : 'movimientos'}?id=${id}`, { method: 'PATCH', body });
       S.cobrando = null; await cargar(); toast(`💰 Pago del cliente guardado. ${saldoTxt()}`, 7000);
     } catch (x) { toast(x.message); btn.disabled = false; }
+  }
+  if (f.classList.contains('paso') && f.dataset.paso === 'credito') {
+    const id = Number(f.dataset.id), t = S.datos.trabajos.find(x => x.id === id), dias = digitos(f.credito_dias.value);
+    if (!dias) return toast('Escribe a cuántos días o toca un botón.');
+    try {
+      btn.disabled = true;
+      const saldo = Math.max(0, t.valor_total - abonado(t));
+      await api(`/api/trabajos?id=${id}`, { method: 'PUT', body: {
+        etapa: 'instalado', fecha: hechoPend(t)?.dia || hoy(), hora: t.hora || '', cliente: t.cliente, ubicacion: t.ubicacion, tipo: t.tipo, trabajo: t.trabajo,
+        valor_total: t.valor_total, pagos: t.pagos || [], saldo_cliente: saldo, credito_dias: dias, deuda_manual: null, deuda_nota: t.deuda_nota || '', notas: t.notas || '',
+        motivo: 'Se dejó a crédito', parte_daniel_manual: t.utilidad_manual ? t.parte_daniel : null } });
+      S.abre = `t${id}`; await cargar(); toast(`Quedó a crédito a ${dias} días. Lo ves en "Por cobrar".`, 7000);
+    } catch (x) { toast(x.message); btn.disabled = false; }
+    return;
   }
   if (f.classList.contains('paso')) {
     const id = Number(f.dataset.id), paso = f.dataset.paso;

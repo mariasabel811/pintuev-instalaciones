@@ -1,7 +1,7 @@
 // Compras para revender (con su venta) y gastos. Cada uno deja su deuda con Daniel.
 import { sb, log } from '../lib/db.js';
 import { conSesion, puede, responder } from '../lib/auth.js';
-import { calcularMov, pesos } from '../lib/calc.js';
+import { calcularMov, partirCompra, pesos } from '../lib/calc.js';
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const QUIEN = new Set(['Pintuley', 'David', 'Daniel']);
@@ -13,7 +13,7 @@ const ETIQ = { fecha: 'Fecha', concepto: 'Qué', cantidad: 'Cantidad', proveedor
   trabajo_id: 'Instalación', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', notas: 'Notas' };
 const DINERO = new Set(['costo', 'venta', 'util_daniel', 'utilidad', 'daniel_debe', 'pintuley_debe']);
 
-function armar(b, tipo) {
+function armar(b, tipo, partir = true) {
   const txt = k => String(b[k] ?? '').trim();
   const errores = [];
   if (!FECHA.test(txt('fecha'))) errores.push('Fecha inválida.');
@@ -24,13 +24,17 @@ function armar(b, tipo) {
   const cobro = vendido && QUIEN.has(b.cobro) ? b.cobro : null;
   // De contado la plata entra el día de la venta; a crédito, el día que el cliente paga.
   const cobrado_en = !cobro ? null : !credito ? txt('fecha_venta') : FECHA.test(txt('cobrado_en')) ? txt('cobrado_en') : hoyCO();
-  const c = calcularMov({ tipo, costo: b.costo, puso: b.puso, venta: vendido ? b.venta : null, cobro, credito_dias: credito, util_daniel: b.util_daniel, de: b.de });
+  // Venta de solo una parte de las unidades: esta fila queda con lo vendido y el resto pasa a inventario.
+  const cant = Math.round(Number(b.cantidad) || 0), cv = Math.round(Number(b.cant_vendida) || 0);
+  if (vendido && partir && cant > 0 && cv > cant) errores.push(`Solo hay ${cant} para vender.`);
+  const parte = vendido && partir && tipo === 'venta' ? partirCompra(b.costo, cant, cv) : null;
+  const costoFila = parte ? parte.costoVendido : b.costo;
+  const c = calcularMov({ tipo, costo: costoFila, puso: b.puso, venta: vendido ? b.venta : null, cobro, credito_dias: credito, util_daniel: b.util_daniel, de: b.de });
   errores.push(...c.errores);
-  const cant = Math.round(Number(b.cantidad) || 0);
   const fila = {
     tipo, fecha: txt('fecha'), concepto: txt('concepto'), costo: c.costo, puso: b.puso, notas: txt('notas') || null,
     daniel_debe: c.daniel_debe, pintuley_debe: c.pintuley_debe,
-    cantidad: tipo === 'venta' && cant > 0 ? cant : null,
+    cantidad: tipo === 'venta' && cant > 0 ? (parte ? parte.vendidas : cant) : null,
     proveedor: tipo === 'venta' ? txt('proveedor') || null : null,
     cliente: vendido ? txt('cliente') || null : null,
     venta: vendido ? Math.round(Number(b.venta)) : null,
@@ -41,7 +45,13 @@ function armar(b, tipo) {
     de: tipo === 'gasto' ? (['Pintuley', 'Daniel', 'Mitad'].includes(b.de) ? b.de : 'Pintuley') : null,
     trabajo_id: tipo === 'gasto' && Number(b.trabajo_id) > 0 ? Number(b.trabajo_id) : null,
   };
-  return { fila, errores };
+  let resto = null;
+  if (parte) {
+    const r = calcularMov({ tipo, costo: parte.costoResto, puso: b.puso });
+    resto = { tipo, fecha: fila.fecha, concepto: fila.concepto, cantidad: parte.resto, proveedor: fila.proveedor, costo: r.costo, puso: b.puso,
+      daniel_debe: r.daniel_debe, pintuley_debe: r.pintuley_debe, notas: fila.notas };
+  }
+  return { fila, errores, resto };
 }
 
 const mostrar = (k, v) => v === null || v === undefined || v === '' ? '—' : DINERO.has(k) ? pesos(v) : String(v);
@@ -57,10 +67,15 @@ export default conSesion(async (req, res, u) => {
 
   if (req.method === 'POST') {
     const tipo = req.body?.tipo === 'gasto' ? 'gasto' : 'venta';
-    const { fila, errores } = armar(req.body || {}, tipo);
+    const { fila, errores, resto } = armar(req.body || {}, tipo);
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
-    const [m] = await sb('movimientos', { method: 'POST', prefer: 'return=representation', body: { ...fila, creado_por: u.nombre } });
+    let [m] = await sb('movimientos', { method: 'POST', prefer: 'return=representation', body: { ...fila, creado_por: u.nombre } });
     await log('movimientos', m.id, tipo === 'gasto' ? 'registró un gasto' : 'registró una compra', u.nombre, null, null);
+    if (resto) {
+      [m] = await sb(`movimientos?id=eq.${m.id}`, { method: 'PATCH', prefer: 'return=representation', body: { compra_grupo: m.id } });
+      const [r] = await sb('movimientos', { method: 'POST', prefer: 'return=representation', body: { ...resto, compra_grupo: m.id, creado_por: u.nombre } });
+      await log('movimientos', r.id, `quedó en inventario (${resto.cantidad} de la misma compra)`, u.nombre, null, null);
+    }
     return responder(res, 200, { movimiento: m });
   }
 
@@ -69,10 +84,18 @@ export default conSesion(async (req, res, u) => {
   if (!antes) return responder(res, 404, { error: 'No existe o ya fue borrado.' });
 
   if (req.method === 'PUT') {
-    const { fila, errores } = armar(req.body || {}, antes.tipo);
+    // Solo se puede partir una compra que todavía no tiene venta.
+    const { fila, errores, resto } = armar(req.body || {}, antes.tipo, antes.tipo === 'venta' && !antes.venta);
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
     const cambios = diff(antes, fila);
     if (!cambios.length) return responder(res, 200, { movimiento: antes, cambios });
+    if (resto) {
+      const grupo = antes.compra_grupo || antes.id;
+      fila.compra_grupo = grupo;
+      const [r] = await sb('movimientos', { method: 'POST', prefer: 'return=representation', body: { ...resto, compra_grupo: grupo,
+        num_compra: antes.num_compra, compra_sis_por: antes.compra_sis_por, compra_sis_en: antes.compra_sis_en, creado_por: u.nombre } });
+      await log('movimientos', r.id, `quedó en inventario (${resto.cantidad} de la misma compra)`, u.nombre, null, null);
+    }
     const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
       body: { ...fila, actualizado_por: u.nombre, actualizado_en: new Date().toISOString() } });
     const accion = antes.tipo === 'venta' && !antes.venta && fila.venta ? 'registró la venta' : 'corrigió';
@@ -103,8 +126,11 @@ export default conSesion(async (req, res, u) => {
     if (campo === 'venta' && (antes.tipo !== 'venta' || !antes.venta)) return responder(res, 400, { error: 'Todavía no se ha vendido.' });
     const k = campo === 'venta' ? 'num_venta' : 'num_compra';
     const nombre = antes.tipo === 'gasto' ? 'N° de gasto' : campo === 'venta' ? 'N° de venta' : 'N° de compra';
-    const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
+    // El N° de compra es uno solo para toda la compra, aunque se haya vendido por partes.
+    const filtro = campo === 'compra' && antes.compra_grupo ? `compra_grupo=eq.${antes.compra_grupo}` : `id=eq.${id}`;
+    const ms = await sb(`movimientos?${filtro}`, { method: 'PATCH', prefer: 'return=representation',
       body: { [k]: num, [`${campo}_sis_por`]: u.nombre, [`${campo}_sis_en`]: new Date().toISOString() } });
+    const m = ms.find(x => x.id === id) || ms[0];
     await log('movimientos', id, `metió al sistema Pintuley (${nombre})`, u.nombre, [{ campo: nombre, antes: antes[k] || '', despues: num }], null);
     return responder(res, 200, { movimiento: m });
   }
