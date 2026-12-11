@@ -105,3 +105,20 @@ test('pagoTxt muestra Transferencia aunque lo viejo diga Banco', () => {
   assert.match(pagoTxt({ a: 'Daniel', monto: 500000, forma: 'Banco', ref: '123' }), /Transferencia, ref 123/);
   assert.match(pagoTxt({ a: 'Daniel', monto: 500000, forma: 'Efectivo' }), /Efectivo/);
 });
+
+test('venta parcial: 4 convertidores, se venden 3', async () => {
+  const { partirCompra, calcularMov, grupoCompra } = await import('../lib/calc.js');
+  const p = partirCompra(1095000, 4, 3);
+  assert.deepEqual(p, { vendidas: 3, resto: 1, costoVendido: 821250, costoResto: 273750, costoUnidad: 273750 });
+  const v = calcularMov({ tipo: 'venta', costo: p.costoVendido, puso: 'Daniel', venta: 1200000, cobro: 'Pintuley', util_daniel: 0 });
+  assert.equal(v.utilidad, 378750);
+  assert.equal(v.pintuley_debe, 821250);               // el costo de lo vendido se le debe a Daniel
+  const r = calcularMov({ tipo: 'venta', costo: p.costoResto, puso: 'Daniel' });
+  assert.equal(r.pintuley_debe, 273750);               // lo que queda también se le debe, y suma los 1.095.000 completos
+  assert.equal(v.pintuley_debe + r.pintuley_debe, 1095000);
+  assert.equal(partirCompra(1095000, 4, 4), null);
+  assert.equal(partirCompra(1000, 3, 1).costoVendido + partirCompra(1000, 3, 1).costoResto, 1000);
+  const g = grupoCompra({ tipo: 'venta', compra_grupo: 1 }, [
+    { tipo: 'venta', compra_grupo: 1, cantidad: 3, venta: 1200000, costo: 821250 }, { tipo: 'venta', compra_grupo: 1, cantidad: 1, costo: 273750 }]);
+  assert.deepEqual(g, { total: 4, vendidas: 3, quedan: 1, ventas: 1, costoQuedan: 273750 });
+});
