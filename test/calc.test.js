@@ -122,3 +122,22 @@ test('venta parcial: 4 convertidores, se venden 3', async () => {
     { tipo: 'venta', compra_grupo: 1, cantidad: 3, venta: 1200000, costo: 821250 }, { tipo: 'venta', compra_grupo: 1, cantidad: 1, costo: 273750 }]);
   assert.deepEqual(g, { total: 4, vendidas: 3, quedan: 1, ventas: 1, costoQuedan: 273750 });
 });
+
+import { comisionesPendientes } from '../lib/calc.js';
+test('comisión de Estefanía: no mueve el saldo con Daniel salvo que la pague Pintuley', () => {
+  const base = { tipo: 'venta', costo: 1000000, puso: 'Pintuley', venta: 1400000, cobro: 'Pintuley', comision_deuda: 50000 };
+  // pendiente: el saldo con Daniel no cambia
+  assert.equal(calcularMov(base).daniel_debe, 0);
+  // la pagó Daniel: tampoco cambia
+  assert.equal(calcularMov({ ...base, comision_pagada_por: 'Daniel' }).daniel_debe, 0);
+  // la pagó Pintuley por Daniel: Daniel le debe esos $50.000 a Pintuley
+  assert.equal(calcularMov({ ...base, comision_pagada_por: 'Pintuley' }).daniel_debe, 50000);
+});
+test('comisiones pendientes por persona', () => {
+  const c = comisionesPendientes([
+    { tipo: 'venta', comision_deuda: 50000, comision_para: 'Estefanía' },
+    { tipo: 'venta', comision_deuda: 30000, comision_para: 'Estefanía', comision_pagada_en: '2026-12-01' },
+    { tipo: 'venta', comision_deuda: 0 },
+    { tipo: 'venta', comision_deuda: 20000 }]);
+  assert.equal(c.total, 70000); assert.deepEqual(c.por, { 'Estefanía': 70000 });
+});
