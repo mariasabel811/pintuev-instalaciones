@@ -21,6 +21,7 @@ export default conSesion(async (req, res, u) => {
     const id = Number(req.query.id);
     const [c] = await sb(`cuadres?id=eq.${id}&borrado=eq.false`);
     if (!c) return responder(res, 404, { error: 'No existe.' });
+    if (c.cruce_id) return responder(res, 400, { error: 'Este pago es parte de un cruce de cuentas. Para borrarlo, deshaz el cruce.' });
     await sb(`cuadres?id=eq.${id}`, { method: 'PATCH', body: { borrado: true } });
     await log('cuadres', id, 'borró pago entre cuentas', u.nombre,
       [{ campo: 'Pago', antes: `${c.quien_paga} ${pesos(c.monto)}`, despues: 'borrado' }], req.query.motivo);

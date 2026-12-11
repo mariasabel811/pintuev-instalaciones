@@ -1,4 +1,4 @@
-import { calcular, calcularMov, partirCompra, grupoCompra, comisionesPendientes, comisionTxt, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
+import { calcular, calcularMov, estadoCuenta, partirCompra, grupoCompra, comisionesPendientes, comisionTxt, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,6 +53,20 @@ function rango() {
   return ['0000-01-01', '9999-12-31'];
 }
 function enRango(fecha) { const [a, b] = rango(); return fecha >= a && fecha <= b; }
+
+// Estado de cuenta con Daniel (todo el tiempo, sin filtro de fechas). Se calcula una vez por carga de datos.
+function estado() {
+  const d = S.datos; if (!d) return estadoCuenta();
+  if (d._ec) return d._ec;
+  Object.defineProperty(d, '_ec', { value: estadoCuenta({ trabajos: d.trabajos, movimientos: d.movimientos || [], cuadres: d.cuadres }), enumerable: false });
+  return d._ec;
+}
+// Marca de un renglón en las tarjetas: compensado, saldado en un cruce o nada.
+function marcaCruce(tipo, id, saldado) {
+  if (saldado) return '<span class="tag m">Saldado en cruce</span>';
+  const l = estado().lineas.find(x => x.tipo === tipo && x.id === id);
+  return l && l.estado === 'compensado' ? '<span class="tag m">Compensado</span>' : '';
+}
 
 function cuentas() {
   const tr = S.datos.trabajos.filter(t => t.etapa !== 'aprobado' && enRango(t.fecha));
@@ -141,9 +155,10 @@ function vResumen() {
     <div class="sub">Daniel debe ${pesos(k.danielDebe)} · Pintuley debe ${pesos(k.pintuleyDebe)}${k.mv.length ? `<br>De eso, por compras y gastos: Daniel ${pesos(k.movDaniel)} · Pintuley ${pesos(k.movPintuley)}` : ''}
     ${k.com.total ? `<br>Comisiones por pagar: ${Object.entries(k.com.por).map(([q, v]) => `Daniel le debe a ${esc(q)} ${pesos(v)}`).join(' · ')}` : ''}
     ${k.pagoDaniel || k.pagoPintuley ? `<br>Cuadres: Daniel pagó ${pesos(k.pagoDaniel)} · Pintuley pagó ${pesos(k.pagoPintuley)}` : ''}</div>
+    <div style="margin-top:10px"><button class="sm ghost" data-vista="cuadres">Ver estado de cuenta con Daniel</button></div>
   </section>
   <div class="wrap">
-    ${k.porDefinir.length ? `<div class="alert">${k.porDefinir.length} trabajo(s) con deuda por definir: no suman al saldo hasta que David diga cómo queda.</div>` : ''}
+    ${k.porDefinir.length ? `<div class="alert">${k.porDefinir.length} trabajo(s) con plata por cobrar: no suman al saldo hasta que el cliente pague todo.</div>` : ''}
     ${filtroHtml()}
     <div class="kpis">
       <div class="kpi"><div class="k">Total cobrado</div><div class="v num">${pesos(k.total)}</div></div>
@@ -443,10 +458,11 @@ function accionesEtapa(t) {
 }
 
 function deudaTxt(t) {
-  if (t.deuda_tipo === 'por_definir') return '<span class="tag w">Deuda por definir</span>';
+  if (t.deuda_tipo === 'por_definir') return Number(t.saldo_cliente) > 0 ? '<span class="tag m">Por cobrar: todavía no cuenta</span>' : '<span class="tag w">Deuda por definir</span>';
   const p = [];
   if (t.daniel_debe) p.push(`<span class="tag v">Daniel debe ${pesos(t.daniel_debe)}</span>`);
   if (t.pintuley_debe) p.push(`<span class="tag b">Pintuley debe ${pesos(t.pintuley_debe)}</span>`);
+  if (p.length && t.etapa !== 'cargado') p.push(marcaCruce('trabajo', t.id, !!t.cruce_id));
   return p.join('') || '<span class="tag m">Sin deuda</span>';
 }
 
@@ -527,8 +543,8 @@ function faltaSistemaHtml() {
 /* ---------- COMPRAS, VENTAS Y GASTOS ---------- */
 const DE_TXT = { Pintuley: 'Pintuley', Daniel: 'Daniel', Mitad: 'mitad y mitad' };
 function deudaMovTxt(m) {
-  if (m.daniel_debe) return `<span class="tag v">Daniel debe ${pesos(m.daniel_debe)}</span>`;
-  if (m.pintuley_debe) return `<span class="tag b">Pintuley debe ${pesos(m.pintuley_debe)}</span>`;
+  if (m.daniel_debe) return `<span class="tag v">Daniel debe ${pesos(m.daniel_debe)}</span>${marcaCruce('movimiento', m.id, !!m.cruce_id)}`;
+  if (m.pintuley_debe) return `<span class="tag b">Pintuley debe ${pesos(m.pintuley_debe)}</span>${marcaCruce('movimiento', m.id, !!m.cruce_id)}`;
   return '<span class="tag m">Sin deuda</span>';
 }
 function cardMov(m) {
@@ -720,11 +736,51 @@ function vHistorial() {
   return `<div class="wrap"><h2>Cambios recientes</h2>${S.datos.historial.length ? listaHist(S.datos.historial) : '<div class="empty">Sin cambios todavía.</div>'}</div>`;
 }
 
+const ESTADO_LINEA = { pendiente: ['w', 'Pendiente'], parte: ['w', 'Pendiente en parte'], cubierto: ['v', 'Cubierto'], compensado: ['m', 'Compensado'] };
+function renglonCuenta(l) {
+  const [cl, tx] = ESTADO_LINEA[l.estado];
+  return `<div class="card small ${l.estado === 'compensado' || l.estado === 'cubierto' ? 'cmp' : ''}"><div class="l1 row" style="justify-content:space-between"><b>${esc(l.texto)}</b><b class="num">${pesos(l.monto)}</b></div>
+    <div class="mut small">${fechaCO(l.fecha)}</div>
+    <div class="l3"><span class="tag ${cl}">${tx}${l.estado === 'parte' ? `: falta ${pesos(l.resta)}` : ''}</span></div></div>`;
+}
+function vEstadoCuenta() {
+  const e = estado(), ls = e.lineas;
+  const col = (lado, titulo) => {
+    const xs = ls.filter(l => l.lado === lado), tot = xs.reduce((s, l) => s + l.monto, 0);
+    return `<div><h3>${titulo} <span class="num">${pesos(tot)}</span></h3>${xs.map(renglonCuenta).join('') || '<div class="empty small">Nada pendiente.</div>'}</div>`;
+  };
+  const xc = porCobrar().filter(x => x.kind === 't'), mc = porCobrar().filter(x => x.kind === 'm');
+  const apr = S.datos.trabajos.filter(t => t.etapa === 'aprobado' && !t.cruce_id && (t.pagos || []).length);
+  const quien = e.neto > 0 ? `Daniel le debe a Pintuley ${pesos(e.monto)}` : e.neto < 0 ? `Pintuley le debe a Daniel ${pesos(e.monto)}` : ls.length ? 'Las cuentas quedan iguales: nadie debe nada' : 'Están a paz y salvo';
+  const cruces = S.datos.cruces || [];
+  return `<h2>Estado de cuenta con Daniel</h2>
+    <p class="mut small">Aquí cuenta solo la plata que ya entró. Se ve un solo sentido a la vez: lo del lado que pesa menos queda "compensado" y se va saldando contra lo más viejo del otro lado.</p>
+    <section class="hero"><div class="lab">Neto pendiente</div><div class="big num ${e.neto < 0 ? 'neg' : ''}">${pesos(e.monto)}</div><div class="dir">${quien}</div>
+      <div class="sub">Daniel debe ${pesos(e.daniel)} · Pintuley debe ${pesos(e.pintuley)}</div></section>
+    <div class="grid2 estado">${col('Daniel', 'Daniel nos debe')}${col('Pintuley', 'Le debemos a Daniel')}</div>
+    ${ls.length && puede('registrar') ? (S.cruzando ? `<form class="card" id="fcruce"><b>Cruzar cuentas</b>
+      <p class="mut small" style="margin:6px 0">Quedan saldados los ${ls.length} renglones de arriba${e.monto ? ` y se registra UN pago entre cuentas: ${e.quien_paga === 'Daniel' ? 'Daniel → Pintuley' : 'Pintuley → Daniel'} ${pesos(e.monto)}` : ' (no hay diferencia, no se registra pago)'}. Se puede deshacer.</p>
+      <label>Fecha del cruce<input type="date" name="fecha" value="${hoy()}" required></label>
+      <label>Nota (opcional)<input name="nota" placeholder="Ej: transferencia Bancolombia"></label>
+      <div class="err" id="cruerr"></div>
+      <div class="row"><button type="button" class="ghost" data-acc="nocruzar">Cancelar</button><button class="pri">Confirmar cruce</button></div></form>`
+      : `<button class="pri" style="width:100%;margin-bottom:10px" data-acc="cruzar">Cruzar cuentas${e.monto ? ` (${pesos(e.monto)})` : ''}</button>`) : ''}
+    ${xc.length || mc.length || apr.length ? `<h3 style="margin-top:16px">Por cobrar <span class="mut small">(todavía no cuenta en el saldo)</span></h3>
+      ${apr.map(t => `<div class="card small cmp"><div class="l1 row" style="justify-content:space-between"><b>${esc(t.cliente)}</b><b class="num">${pesos(t.valor_total)}</b></div>
+        <div class="mut small">Por hacer · abonado ${pesos(abonado(t))}${(t.pagos || []).length ? ` (${esc([...new Set(t.pagos.map(p => p.a === 'Daniel' ? 'a Daniel' : 'a Pintuley'))].join(' y '))})` : ''} · la utilidad se calcula cuando el trabajo esté hecho y pagado</div></div>`).join('')}
+      ${[...xc, ...mc].map(x => `<div class="card small cmp"><div class="l1 row" style="justify-content:space-between"><b>${esc(x.cliente)}</b><b class="num">${pesos(x.monto)}</b></div>
+        <div class="mut small">${esc(x.que)} · el cliente aún debe${x.dias ? ` · crédito a ${x.dias} días` : ''}</div><div class="l3">${venceTxt(x)}</div></div>`).join('')}` : ''}
+    ${cruces.length ? `<h3 style="margin-top:16px">Cruces hechos</h3>${cruces.map(c => `<div class="card small"><div class="l1 row" style="justify-content:space-between"><b>Cruce del ${fechaCO(c.fecha)}</b><b class="num">${c.monto ? pesos(c.monto) : 'sin diferencia'}</b></div>
+      <div class="mut small">${c.lineas} renglones saldados${c.monto ? ` · pagó ${esc(c.quien_paga)}` : ''} · registró ${esc(c.creado_por)}${c.nota ? ` · ${esc(c.nota)}` : ''}</div>
+      ${puede('registrar') ? `<div class="acts"><button class="sm dan" data-acc="deshacercruce" data-id="${c.id}">Deshacer cruce</button></div>` : ''}</div>`).join('')}` : ''}`;
+}
+
 function vCuadres() {
   if (!S.datos) return '';
   const k = cuentas();
   return `<div class="wrap">
-    <h2>Pagos entre Daniel y Pintuley</h2>
+    ${vEstadoCuenta()}
+    <h2 style="margin-top:22px">Pagos entre Daniel y Pintuley</h2>
     <p class="mut small">Cuando Daniel entrega la utilidad, o Pintuley le paga a Daniel su parte, regístralo aquí y el saldo neto baja.</p>
     ${puede('registrar') ? `<form class="card" id="fcuadre">
       <div class="grid2"><label>Fecha<input type="date" name="fecha" value="${hoy()}" required></label>
@@ -735,7 +791,7 @@ function vCuadres() {
     ${filtroHtml()}
     ${k.cu.length ? k.cu.map(c => `<div class="card"><div class="l1 row" style="justify-content:space-between"><b>${c.quien_paga === 'Daniel' ? 'Daniel → Pintuley' : 'Pintuley → Daniel'}</b><b class="num">${pesos(c.monto)}</b></div>
       <div class="mut small">${fechaCO(c.fecha)} · registró ${esc(c.creado_por)}${c.nota ? ` · ${esc(c.nota)}` : ''}</div>
-      ${puede('registrar') ? `<div class="acts"><button class="sm dan" data-acc="borrarcuadre" data-id="${c.id}">Borrar</button></div>` : ''}</div>`).join('')
+      ${puede('registrar') && !c.cruce_id ? `<div class="acts"><button class="sm dan" data-acc="borrarcuadre" data-id="${c.id}">Borrar</button></div>` : c.cruce_id ? '<div class="mut small">Es parte de un cruce: se deshace desde el estado de cuenta.</div>' : ''}</div>`).join('')
       : '<div class="empty">No hay pagos entre cuentas en estas fechas.</div>'}
   </div>`;
 }
@@ -1046,6 +1102,14 @@ document.addEventListener('click', async e => {
       await api(`/api/trabajos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
       S.abre = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
     }
+    if (acc === 'cruzar') { S.cruzando = true; render(); }
+    if (acc === 'nocruzar') { S.cruzando = false; render(); }
+    if (acc === 'deshacercruce') {
+      const motivo = prompt('¿Deshacer este cruce? Los renglones vuelven a quedar pendientes y se borra el pago que registró. Escribe el motivo:');
+      if (motivo === null) return;
+      await api(`/api/cruces?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
+      await cargar(); toast(`Cruce deshecho. ${saldoTxt()}`, 7000);
+    }
     if (acc === 'borrarcuadre') {
       const motivo = prompt('¿Borrar este pago entre cuentas? Escribe el motivo:');
       if (motivo === null) return;
@@ -1346,6 +1410,14 @@ document.addEventListener('submit', async e => {
         activo: S.editUsuario ? f.activo.checked : true } });
       toast(S.editUsuario ? `Cambios guardados: ${r.cambios.map(c => c.campo).join(', ') || 'ninguno'}.` : `Usuario ${f.nombre.value} creado.`);
       S.editUsuario = null; S.usuarios = null; render();
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'fcruce') {
+    const err = $('#cruerr');
+    try {
+      btn.disabled = true;
+      await api('/api/cruces', { method: 'POST', body: { fecha: f.fecha.value, nota: f.nota.value, neto: estado().neto } });
+      S.cruzando = false; await cargar(); toast(`Cuentas cruzadas. ${saldoTxt()}`, 7000);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
   if (f.id === 'fcuadre') {
