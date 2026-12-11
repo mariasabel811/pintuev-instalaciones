@@ -1,4 +1,4 @@
-const CACHE = 'pintuev-v6';
+const CACHE = 'pintuev-v7';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/calc.js', '/logo.png', '/manifest.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

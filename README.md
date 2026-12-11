@@ -8,11 +8,13 @@ App web para el celular donde David registra las instalaciones de Daniel, Juan m
 - Compra y venta: lo que se compra para revender. Al que puso la plata (o la mercancía, si se le compró a Daniel) se le devuelve el costo; de la ganancia, a Daniel le toca lo que se escriba en cada venta y el resto es de Pintuley.
 - Gastos: quién lo pagó y de quién es (Pintuley, Daniel o mitad y mitad). El que pagó lo que no era suyo queda como acreedor.
 - Sistema Pintuley: cada compra, venta y gasto lleva el número que da el sistema de Pintuley (y cada instalación su N° de factura y N° de compra a Daniel). El tablero muestra "Falta meter al sistema" y una instalación no pasa a 100% sin el N° de compra a Daniel.
+- Menú: a la izquierda (en el celular, el botón ☰). Secciones: Resumen, Proyectos, Compras y ventas, Gastos, Eventos, Por cobrar, Falta meter al sistema, Agenda, Cuadres, Cambios y Ajustes. Una tarjeta abierta a la vez.
+- Eventos: reuniones y citas sin plata; salen en la Agenda y no tocan las cuentas. Un proyecto "por hacer" se puede pasar a evento.
 - Crédito: instalaciones con saldo pendiente y ventas a crédito llevan los días de plazo, salen en "Por cobrar" con su vencimiento y ahí se registra el pago cuando entra la plata.
 
 ## Puesta en marcha
 
-1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `supabase/02-usuarios.sql`, `supabase/03-tipos-trabajo.sql`, `supabase/04-etapas.sql`, `supabase/05-abonos-reprogramaciones.sql`, `supabase/06-utilidad-manual.sql`, `supabase/07-agenda.sql`, `supabase/08-plazos.sql`, `supabase/09-compras-gastos.sql`, `supabase/10-sistema-pintuley.sql` y después `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
+1. **Supabase**: SQL Editor → pega `supabase/esquema.sql` y dale Run. Luego corre `supabase/02-usuarios.sql`, `supabase/03-tipos-trabajo.sql`, `supabase/04-etapas.sql`, `supabase/05-abonos-reprogramaciones.sql`, `supabase/06-utilidad-manual.sql`, `supabase/07-agenda.sql`, `supabase/08-plazos.sql`, `supabase/09-compras-gastos.sql`, `supabase/10-sistema-pintuley.sql`, `supabase/11-eventos.sql` y después `datos-iniciales.sql` (no está en este repositorio porque lleva celulares, claves y clientes).
 2. **Vercel**: Add New → Project → importa este repositorio. En Environment Variables agrega:
    - `SUPABASE_URL` (Supabase → Project Settings → API → Project URL)
    - `SUPABASE_SERVICE_ROLE_KEY` (misma pantalla, la clave `service_role`, nunca la pongas en el código)
