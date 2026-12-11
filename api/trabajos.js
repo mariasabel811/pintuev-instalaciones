@@ -7,7 +7,7 @@ const CAMPOS = ['fecha', 'hora', 'cliente', 'ubicacion', 'tipo', 'trabajo', 'val
 const ETIQ = { fecha: 'Fecha', hora: 'Hora', cliente: 'Cliente', ubicacion: 'Barrio/ciudad', tipo: 'Tipo de trabajo', trabajo: 'Detalle', valor_total: 'Valor total',
   pct_utilidad: '% utilidad', utilidad: 'Utilidad', parte_daniel: 'Parte de Daniel', utilidad_manual: 'Utilidad manual', pagos: 'Pagos', saldo_cliente: 'Saldo del cliente', credito_dias: 'Crédito (días)',
   deuda_tipo: 'Tipo de deuda', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', deuda_nota: 'Nota de deuda', notas: 'Notas', estado: 'Estado',
-  etapa: 'Etapa', fecha_programada: 'Fecha programada', factura_num: 'Factura Pintuley', cargado_en: 'Cuadrado con Daniel' };
+  etapa: 'Etapa', fecha_programada: 'Fecha programada', factura_num: 'Factura Pintuley', num_compra_daniel: 'N° compra a Daniel', cargado_en: 'Cuadrado con Daniel' };
 const ETAPA = { aprobado: '25% Aprobado', instalado: '50% Instalado', facturado: '75% Facturado', cargado: '100% Cargado' };
 const hoyCO = () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -60,7 +60,7 @@ const mostrar = (k, v) => k === 'pagos' ? (v || []).map(pagoTxt).join(' + ')
 
 function diff(antes, despues) {
   const out = [];
-  for (const k of [...CAMPOS, 'estado', 'etapa', 'fecha_programada', 'factura_num', 'cargado_en']) {
+  for (const k of [...CAMPOS, 'estado', 'etapa', 'fecha_programada', 'factura_num', 'num_compra_daniel', 'cargado_en']) {
     if (!(k in despues)) continue;
     if (JSON.stringify(antes[k] ?? null) !== JSON.stringify(despues[k] ?? null)) {
       out.push({ campo: ETIQ[k], antes: String(mostrar(k, antes[k])), despues: String(mostrar(k, despues[k])) });
@@ -167,7 +167,16 @@ export default conSesion(async (req, res, u) => {
       if (antes.etapa !== 'instalado') return responder(res, 400, { error: 'Solo se factura un trabajo instalado (50%).' });
       const num = String(req.body?.factura_num || '').trim();
       if (!num) return responder(res, 400, { error: 'Escribe el número de factura.' });
-      return cambiar({ etapa: 'facturado', estado: 'facturado', factura_num: num, facturado_en: hoyCO(), facturado_por: u.nombre }, 'facturó (75%)');
+      const compra = String(req.body?.num_compra_daniel || '').trim().slice(0, 40);
+      return cambiar({ etapa: 'facturado', estado: 'facturado', factura_num: num, facturado_en: hoyCO(), facturado_por: u.nombre,
+        ...(compra ? { num_compra_daniel: compra, compra_daniel_por: u.nombre, compra_daniel_en: ahora } : {}) }, 'facturó (75%)');
+    }
+    if (acc === 'compra_daniel') { // número que da el sistema de Pintuley al registrar la compra a Daniel
+      if (!puede(u, 'facturar')) return responder(res, 403, { error: 'No tienes permiso.' });
+      if (antes.etapa === 'aprobado') return responder(res, 400, { error: 'Primero tiene que estar instalado.' });
+      const num = String(req.body?.numero || '').trim().slice(0, 40);
+      if (!num) return responder(res, 400, { error: 'Escribe el número de la compra.' });
+      return cambiar({ num_compra_daniel: num, compra_daniel_por: u.nombre, compra_daniel_en: ahora }, 'metió al sistema la compra a Daniel');
     }
     if (acc === 'quitarfactura') {
       if (!puede(u, 'facturar')) return responder(res, 403, { error: 'No tienes permiso.' });
@@ -178,6 +187,7 @@ export default conSesion(async (req, res, u) => {
       if (!puede(u, 'registrar')) return responder(res, 403, { error: 'No tienes permiso.' });
       if (antes.etapa !== 'facturado') return responder(res, 400, { error: 'Primero hay que facturarlo (75%).' });
       if (antes.deuda_tipo === 'por_definir') return responder(res, 400, { error: 'La deuda de este trabajo está por definir. Corrígelo primero.' });
+      if (!antes.num_compra_daniel) return responder(res, 400, { error: 'Falta el N° de compra a Daniel del sistema Pintuley.' });
       const f = String(req.body?.fecha || '');
       if (!FECHA.test(f)) return responder(res, 400, { error: 'Fecha inválida.' });
       const quien = antes.daniel_debe > 0 ? 'Daniel' : antes.pintuley_debe > 0 ? 'Pintuley' : null;

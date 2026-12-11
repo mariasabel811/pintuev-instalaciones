@@ -122,3 +122,5 @@ form.agno,form.agnota{margin-top:10px}
 .kpis.kpis2{grid-template-columns:repeat(2,1fr)}
 .regtipo{margin-bottom:14px}
 .cobrar{border-left:3px solid var(--warn)}
+.sis{border-left:3px solid var(--blu)}
+.fsis{margin-top:8px}
