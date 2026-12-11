@@ -11,8 +11,8 @@ const ROLES = { registra: 'Registra trabajos', ingeniero: 'Ingeniero (registra y
 const S = {
   token: localStorage.getItem('tok'),
   usuario: JSON.parse(localStorage.getItem('usr') || 'null'),
-  vista: 'tablero', agMes: 0, agDia: null, cierre: null, etapaForm: 'instalado', indMes: 0, instalar: false, datos: null, usuarios: null, editUsuario: null, abierto: null, editando: null,
-  regTipo: 'instalacion', editMov: null, abiertoMov: null,
+  vista: 'resumen', menu: false, abre: null, editEv: null, agMes: 0, agDia: null, cierre: null, etapaForm: 'instalado', indMes: 0, instalar: false, datos: null, usuarios: null, editUsuario: null, editando: null,
+  regTipo: 'instalacion', editMov: null,
   filtro: { modo: 'todo', desde: '', hasta: '' },
 };
 const puede = a => S.usuario && PUEDE[a].includes(S.usuario.rol);
@@ -85,14 +85,35 @@ function vLogin() {
     <button class="pri" style="width:100%">Entrar</button></form></div>`;
 }
 
+const MENU = [
+  ['resumen', 'Resumen'], ['proyectos', 'Proyectos'], ['compras', 'Compras y ventas'], ['gastos', 'Gastos'], ['eventos', 'Eventos'], null,
+  ['porcobrar', 'Por cobrar'], ['falta', 'Falta meter al sistema'], null,
+  ['agenda', 'Agenda'], ['cuadres', 'Cuadres'], ['historial', 'Cambios'], ['usuarios', 'Ajustes'],
+];
+function conteos() {
+  const d = S.datos; if (!d) return {};
+  return {
+    proyectos: d.trabajos.filter(t => t.etapa === 'aprobado').length,
+    porcobrar: porCobrar().length,
+    falta: faltaSistema().length,
+    eventos: (d.eventos || []).filter(e => e.fecha >= hoy()).length,
+  };
+}
 function nav() {
-  const b = (v, i, t, cls = '') => `<button class="${cls}" data-vista="${v}" ${S.vista === v ? 'aria-current="page"' : ''}><span class="i">${i}</span>${t}</button>`;
-  return `<nav class="tabs" style="grid-template-columns:repeat(${4 + puede('registrar') + puede('usuarios')},1fr)">${b('tablero', '▦', 'Tablero')}${b('agenda', '📅', 'Agenda')}${puede('registrar') ? b('nuevo', '+', 'Registrar', 'new') : ''}${b('cuadres', '⇄', 'Cuadres')}${b('historial', '⟲', 'Cambios')}${puede('usuarios') ? b('usuarios', '⚙', 'Ajustes') : ''}</nav>`;
+  const n = conteos();
+  const item = ([v, t]) => `<button class="mi" data-vista="${v}" ${S.vista === v ? 'aria-current="page"' : ''}><span>${t}</span>${n[v] ? `<span class="pill">${n[v]}</span>` : ''}</button>`;
+  return `<aside class="side ${S.menu ? 'open' : ''}" aria-label="Menú">
+    <div class="sidehead"><img src="/logo.png" alt="" class="logo"><b>Pintu EV</b></div>
+    ${puede('registrar') ? `<button class="pri regbtn" data-vista="nuevo">+ Registrar</button>` : ''}
+    <nav>${MENU.filter(m => !m || m[0] !== 'usuarios' || puede('usuarios')).map(m => m ? item(m) : '<hr>').join('')}</nav>
+    <div class="sidefoot"><span class="mut small">${esc(S.usuario.nombre)}</span><button class="sm ghost" data-acc="menu">Cuenta</button></div>
+  </aside><div class="scrim ${S.menu ? 'open' : ''}" data-acc="cerrarmenu"></div>`;
 }
 
 function header() {
-  return `<header class="top"><div class="brand"><img src="/logo.png" alt="Pintu EV" class="logo">Pintu EV</div>
-    <div class="me">${esc(S.usuario.nombre)} · <button class="sm ghost" data-acc="menu">Cuenta</button></div></header>`;
+  const t = Object.fromEntries(MENU.filter(Boolean));
+  return `<header class="top"><button class="ghost burger" data-acc="abrirmenu" aria-label="Abrir el menú">☰</button>
+    <div class="brand">${S.vista === 'nuevo' ? 'Registrar' : esc(t[S.vista] || '')}</div></header>`;
 }
 
 function filtroHtml() {
@@ -102,10 +123,15 @@ function filtroHtml() {
   ${f.modo === 'rango' ? `<div class="grid2"><label>Desde<input type="date" id="fdesde" value="${f.desde}"></label><label>Hasta<input type="date" id="fhasta" value="${f.hasta}"></label></div>` : ''}`;
 }
 
-function vTablero() {
-  if (!S.datos) return `<div class="wrap"><div class="empty">Cargando…</div></div>`;
-  const k = cuentas();
+const cargando = () => `<div class="wrap"><div class="empty">Cargando…</div></div>`;
+const vacio = t => `<div class="empty">${t}</div>`;
+const caja = (v, n, t, sub = '') => `<button class="caja" data-vista="${v}"><span class="n num">${n}</span><span class="t">${t}</span>${sub ? `<span class="s mut">${sub}</span>` : ''}</button>`;
+
+function vResumen() {
+  if (!S.datos) return cargando();
+  const k = cuentas(), n = conteos(), xs = porCobrar();
   const quien = k.neto > 0 ? 'Daniel le debe a Pintuley' : k.neto < 0 ? 'Pintuley le debe a Daniel' : 'Están a paz y salvo';
+  const compras = (S.datos.movimientos || []).filter(m => m.tipo === 'venta').length, gastos = (S.datos.movimientos || []).filter(m => m.tipo === 'gasto');
   return `
   <section class="hero">
     <div class="lab">Saldo neto con Daniel${S.filtro.modo === 'todo' ? '' : ' (periodo filtrado)'}</div>
@@ -115,25 +141,108 @@ function vTablero() {
     ${k.pagoDaniel || k.pagoPintuley ? `<br>Cuadres: Daniel pagó ${pesos(k.pagoDaniel)} · Pintuley pagó ${pesos(k.pagoPintuley)}` : ''}</div>
   </section>
   <div class="wrap">
-    ${k.porDefinir.length ? `<div class="alert">⚠ ${k.porDefinir.length} trabajo(s) con deuda por definir: no suman al saldo hasta que David diga cómo queda.</div>` : ''}
+    ${k.porDefinir.length ? `<div class="alert">${k.porDefinir.length} trabajo(s) con deuda por definir: no suman al saldo hasta que David diga cómo queda.</div>` : ''}
+    ${filtroHtml()}
     <div class="kpis">
       <div class="kpi"><div class="k">Total cobrado</div><div class="v num">${pesos(k.total)}</div></div>
       <div class="kpi"><div class="k">Utilidad Pintuley</div><div class="v num">${pesos(k.utilidad)}</div></div>
       <div class="kpi"><div class="k">Parte de Daniel</div><div class="v num">${pesos(k.parte)}</div></div>
     </div>
-    ${porHacerHtml()}
-    ${porCobrarHtml()}
-    ${faltaSistemaHtml()}
-    ${filtroHtml()}
-    <h2>Trabajos <span class="mut small">(${k.tr.length} · ${k.pendFact} sin facturar)</span></h2>
-    ${k.tr.length ? k.tr.map(cardTrabajo).join('') : `<div class="empty">No hay trabajos en estas fechas.</div>`}
-    ${k.mv.length ? `<h2>Compras, ventas y gastos <span class="mut small">(${k.ventas.length} compra(s) · ${k.gastos.length} gasto(s))</span></h2>
-    <div class="kpis kpis2">
-      <div class="kpi"><div class="k">Ganancia Pintuley en ventas</div><div class="v num">${pesos(k.utilVentas)}</div></div>
-      <div class="kpi"><div class="k">Gastos</div><div class="v num">${pesos(k.totalGastos)}</div></div>
+    <h2>Para mirar</h2>
+    <div class="cajas">
+      ${caja('proyectos', n.proyectos, 'Proyectos por hacer')}
+      ${caja('porcobrar', xs.length, 'Por cobrar', xs.length ? pesos(xs.reduce((a, x) => a + x.monto, 0)) : '')}
+      ${caja('falta', n.falta, 'Falta meter al sistema')}
+      ${caja('eventos', n.eventos, 'Eventos que vienen')}
+      ${caja('compras', compras, 'Compras y ventas')}
+      ${caja('gastos', gastos.length, 'Gastos', gastos.length ? pesos(gastos.reduce((a, m) => a + Number(m.costo || 0), 0)) : '')}
     </div>
-    ${k.mv.map(cardMov).join('')}` : ''}
   </div>`;
+}
+
+function vProyectos() {
+  if (!S.datos) return cargando();
+  const k = cuentas();
+  const ph = S.datos.trabajos.filter(t => t.etapa === 'aprobado').sort((a, b) => a.fecha.localeCompare(b.fecha));
+  return `<div class="wrap">
+    ${ph.length ? `<h2>Por hacer <span class="mut small">(${ph.length})</span></h2>${ph.map(cardTrabajo).join('')}` : ''}
+    ${filtroHtml()}
+    <h2>Trabajos hechos <span class="mut small">(${k.tr.length} · ${k.pendFact} sin facturar)</span></h2>
+    ${k.tr.length ? k.tr.map(cardTrabajo).join('') : vacio('No hay trabajos en estas fechas.')}
+  </div>`;
+}
+
+function vCompras() {
+  if (!S.datos) return cargando();
+  const k = cuentas(), vs = k.mv.filter(m => m.tipo === 'venta');
+  return `<div class="wrap">${filtroHtml()}
+    <div class="kpis kpis2"><div class="kpi"><div class="k">Ganancia Pintuley en ventas</div><div class="v num">${pesos(k.utilVentas)}</div></div>
+      <div class="kpi"><div class="k">Compras</div><div class="v num">${vs.length}</div></div></div>
+    ${vs.length ? vs.map(cardMov).join('') : vacio('No hay compras en estas fechas.')}</div>`;
+}
+
+function vGastos() {
+  if (!S.datos) return cargando();
+  const k = cuentas();
+  return `<div class="wrap">${filtroHtml()}
+    <div class="kpis kpis2"><div class="kpi"><div class="k">Gastos</div><div class="v num">${pesos(k.totalGastos)}</div></div>
+      <div class="kpi"><div class="k">Cuántos</div><div class="v num">${k.gastos.length}</div></div></div>
+    ${k.gastos.length ? k.gastos.map(cardMov).join('') : vacio('No hay gastos en estas fechas.')}</div>`;
+}
+
+function vPorCobrar() {
+  if (!S.datos) return cargando();
+  return `<div class="wrap">${porCobrarHtml() || vacio('Nadie le debe nada a Pintuley por ahora.')}</div>`;
+}
+function vFalta() {
+  if (!S.datos) return cargando();
+  return `<div class="wrap">${faltaSistemaHtml() || vacio('Todo está en el sistema de Pintuley.')}</div>`;
+}
+
+/* ---------- EVENTOS (reuniones y citas, sin plata) ---------- */
+const eventosDia = d => (S.datos?.eventos || []).filter(e => e.fecha === d).sort((a, b) => String(a.hora || '99').localeCompare(String(b.hora || '99')));
+function cardEvento(e) {
+  const ab = S.abre === `e${e.id}`, hist = S.datos.historial.filter(h => h.tabla === 'eventos' && h.registro_id === e.id);
+  return `<article class="card job ev" data-abrirev="${e.id}">
+    <div class="l1"><div class="cli">${esc(e.titulo)}</div><div class="tot small mut">${fechaCO(e.fecha)}${e.hora ? ` · ${horaTxt(e.hora)}` : ''}</div></div>
+    ${e.asistentes ? `<div class="l2">Asisten: ${esc(e.asistentes)}</div>` : ''}
+    ${ab ? `<div class="det" data-stop>
+      <table>
+        <tr><td>Fecha</td><td>${fechaCO(e.fecha)}${e.hora ? ` · ${horaTxt(e.hora)}` : ''}</td></tr>
+        <tr><td>Asistentes</td><td>${esc(e.asistentes || '—')}</td></tr>
+        ${e.notas ? `<tr><td>Notas</td><td>${esc(e.notas)}</td></tr>` : ''}
+        <tr><td>Registró</td><td>${esc(e.creado_por)}${e.actualizado_por ? ` · último cambio: ${esc(e.actualizado_por)}` : ''}</td></tr>
+      </table>
+      ${puede('registrar') ? `<div class="acts"><button class="sm ghost" data-acc="editarev" data-id="${e.id}">Corregir</button><button class="sm dan" data-acc="borrarev" data-id="${e.id}">Borrar</button></div>` : ''}
+      ${hist.length ? `<h3 style="margin-top:14px;font-size:15px">Cambios</h3>${listaHist(hist)}` : ''}
+    </div>` : ''}
+  </article>`;
+}
+function vEventos() {
+  if (!S.datos) return cargando();
+  const h = hoy(), todos = S.datos.eventos || [];
+  const prox = todos.filter(e => e.fecha >= h).sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.hora || '').localeCompare(String(b.hora || '')));
+  const pas = todos.filter(e => e.fecha < h).slice(0, 15);
+  return `<div class="wrap">
+    <p class="mut small">Reuniones y citas que no son un proyecto y no mueven plata. Salen en la Agenda.</p>
+    ${puede('registrar') ? `<button class="pri" style="width:100%" data-acc="nuevoev">+ Registrar evento</button>` : ''}
+    <h2>Los que vienen <span class="mut small">(${prox.length})</span></h2>
+    ${prox.length ? prox.map(cardEvento).join('') : vacio('No hay eventos próximos.')}
+    ${pas.length ? `<h2>Ya pasaron</h2>${pas.map(cardEvento).join('')}` : ''}
+  </div>`;
+}
+function vFormEv() {
+  const e = S.editEv || { fecha: hoy() };
+  return `<div class="wrap"><h2>${S.editEv ? `Corregir: ${esc(e.titulo)}` : 'Registrar evento'}</h2>${selectorRegistro()}
+  <form id="fev">
+    <label>¿Qué evento es?<input name="titulo" value="${esc(e.titulo)}" required autocomplete="off" placeholder="Ej: Reunión con el amigo de Nelson"></label>
+    <div class="grid2"><label>Fecha<input type="date" name="fecha" value="${e.fecha}" required></label>
+    <label>Hora (opcional)<input type="time" name="hora" value="${esc(e.hora || '')}"></label></div>
+    <label>¿Quiénes asisten? (opcional)<input name="asistentes" value="${esc(e.asistentes)}" autocomplete="off" placeholder="Ej: Juan, Daniel, David"></label>
+    <label>Notas (opcional)<textarea name="notas">${esc(e.notas)}</textarea></label>
+    <div class="err" id="everr"></div>
+    <div class="row"><button type="button" class="ghost" data-acc="cancelar">Cancelar</button><button class="pri">${S.editEv ? 'Guardar corrección' : 'Guardar evento'}</button></div>
+  </form></div>`;
 }
 
 /* ---------- BATERÍA (etapas) ---------- */
@@ -188,7 +297,7 @@ function vAgenda() {
   for (let i = 0; i < vacios; i++) celdas += '<div></div>';
   for (let n = 1; n <= dias; n++) {
     const iso = isoDe(new Date(y, m, n)), it = delDia(iso);
-    const pts = it.map(x => `<i class="${x.est}"></i>`).join('');
+    const pts = it.map(x => `<i class="${x.est}"></i>`).join('') + eventosDia(iso).map(() => '<i class="ev"></i>').join('');
     celdas += `<button class="dia${iso === h ? ' hoy' : ''}" data-acc="agdia" data-q="${iso}" aria-pressed="${iso === d}"><span>${n}</span><span class="pts">${pts}</span></button>`;
   }
   const items = delDia(d), pend = items.filter(x => x.t.etapa === 'aprobado' && x.est !== 'no');
@@ -199,12 +308,13 @@ function vAgenda() {
   return `<div class="wrap">
     <div class="mesnav"><button class="sm ghost" data-acc="agmes" data-q="-1" aria-label="Mes anterior">‹</button><h2>${may(nombreMes)}</h2><button class="sm ghost" data-acc="agmes" data-q="1" aria-label="Mes siguiente">›</button></div>
     <div class="cal"><b>L</b><b>M</b><b>M</b><b>J</b><b>V</b><b>S</b><b>D</b>${celdas}</div>
-    <div class="leyenda"><span><i class="pend"></i>Por hacer</span><span><i class="ok"></i>Hecho</span><span><i class="tarde"></i>Atrasado / no se hizo</span></div>
+    <div class="leyenda"><span><i class="pend"></i>Por hacer</span><span><i class="ok"></i>Hecho</span><span><i class="tarde"></i>Atrasado / no se hizo</span><span><i class="ev"></i>Evento</span></div>
     <h2>${may(diaLargo(d))}${d === h ? ' · hoy' : ''}</h2>
     ${d >= h && pend.length ? `<div class="card plan"><b>☀️ Plan del día: ${pend.length} trabajo(s)</b>
       <div class="mut small">${planes.length ? `${planes.length < pend.length ? 'Hay trabajos nuevos sin confirmar. ' : ''}Confirmado por ${esc(planes[0].usuario)} a las ${new Date(planes[0].creado_en).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}` : 'Todavía no se ha confirmado.'}</div>
       <div class="acts">${puede('agenda') && planes.length < pend.length ? `<button class="sm pri" data-acc="agplan" data-q="${d}">Confirmar plan</button>` : ''}<button class="sm" data-acc="agwa" data-q="plan">Mandar por WhatsApp</button></div></div>` : ''}
-    ${items.length ? items.map(x => itemAgenda(x, d)).join('') : '<div class="empty">No hay trabajos este día.</div>'}
+    ${eventosDia(d).map(cardEvento).join('')}
+    ${items.length ? items.map(x => itemAgenda(x, d)).join('') : (eventosDia(d).length ? '' : '<div class="empty">No hay trabajos ni eventos este día.</div>')}
     ${d <= h && items.length ? `<div class="card plan"><b>🌙 Cierre del día: ${hechos} de ${items.length} hecho(s)</b>
       <div class="mut small">${marcados < items.length ? `Faltan ${items.length - marcados} por marcar.` : 'Todo marcado.'}</div>
       <div class="acts"><button class="sm" data-acc="agwa" data-q="cierre">Mandar cierre por WhatsApp</button></div></div>` : ''}
@@ -238,7 +348,8 @@ function textoAgenda(cual) {
   const linea = t => `${t.hora ? `${horaTxt(t.hora)} · ` : ''}${t.cliente} – ${t.ubicacion}${t.tipo ? ` – ${t.tipo}` : ''}`;
   if (cual === 'plan') {
     const p = items.filter(x => x.t.etapa === 'aprobado' && x.est !== 'no');
-    return `☀️ Plan de ${diaLargo(d)}\n${p.map((x, i) => `${i + 1}. ${linea(x.t)}`).join('\n')}\n¡Estamos firmes! 💪`;
+    const evs = eventosDia(d).map(e => `• ${e.hora ? `${horaTxt(e.hora)} · ` : ''}${e.titulo}${e.asistentes ? ` (${e.asistentes})` : ''}`);
+    return `☀️ Plan de ${diaLargo(d)}\n${p.map((x, i) => `${i + 1}. ${linea(x.t)}`).join('\n')}${evs.length ? `\nEventos:\n${evs.join('\n')}` : ''}\n¡Estamos firmes! 💪`;
   }
   const ic = x => x.est === 'ok' ? '✅' : x.est === 'no' ? '❌' : '⏳';
   const hechos = items.filter(x => x.est === 'ok').length;
@@ -275,12 +386,6 @@ function porCobrarHtml() {
       : `<div class="acts"><button class="sm pri" data-acc="cobrar" data-q="${x.k}">Registrar pago</button></div>`}</div>`).join('')}`;
 }
 
-function porHacerHtml() {
-  const ph = S.datos.trabajos.filter(t => t.etapa === 'aprobado').sort((a, b) => a.fecha.localeCompare(b.fecha));
-  if (!ph.length) return '';
-  return `<h2>⚡ Por hacer <span class="mut small">(${ph.length})</span></h2>${ph.map(cardTrabajo).join('')}`;
-}
-
 function accionesEtapa(t) {
   const id = t.id, deuda = t.daniel_debe ? `Daniel le paga a Pintuley ${pesos(t.daniel_debe)}` : t.pintuley_debe ? `Pintuley le paga a Daniel ${pesos(t.pintuley_debe)}` : 'No hay plata que pasar';
   if (t.etapa === 'aprobado') return `
@@ -314,7 +419,7 @@ function deudaTxt(t) {
 }
 
 function cardTrabajo(t) {
-  const ab = S.abierto === t.id;
+  const ab = S.abre === `t${t.id}`;
   const hist = S.datos.historial.filter(h => h.tabla === 'trabajos' && h.registro_id === t.id);
   return `<article class="card job" data-abrir="${t.id}">
     <div class="l1"><div class="cli">${esc(t.cliente)}</div><div class="tot num">${pesos(t.valor_total)}</div></div>
@@ -342,6 +447,7 @@ function cardTrabajo(t) {
       <div class="pasos">${accionesEtapa(t)}${t.etapa !== 'aprobado' && t.etapa !== 'instalado' && !t.num_compra_daniel && puede('facturar') ? formSis('t', t.id, { campo: 'compra_daniel', txt: 'N° de compra a Daniel (sistema Pintuley)' }) : ''}${puede('agenda') ? `<form class="agnota" data-id="${t.id}"><label>Nota del día a día<input name="nota" autocomplete="off" placeholder="Ej: el cliente pidió cambiar la toma" required></label><button class="sm ghost">Guardar nota</button></form>` : ''}</div>
       <pre>${esc(resumen(t))}</pre>
       <div class="acts">
+        ${t.etapa === 'aprobado' && puede('registrar') ? `<button class="sm ${/reuni|cita|llamada|visita/i.test(t.cliente) ? 'pri' : 'ghost'}" data-acc="aevento" data-id="${t.id}">Pasar a evento</button>` : ''}
         <button class="sm" data-acc="copiar" data-id="${t.id}">Copiar resumen</button>
         <button class="sm" data-acc="wa" data-id="${t.id}">WhatsApp</button>
         ${puede('registrar') ? `<button class="sm ghost" data-acc="editar" data-id="${t.id}">Corregir</button><button class="sm dan" data-acc="borrar" data-id="${t.id}">Borrar</button>` : ''}
@@ -376,17 +482,14 @@ function faltaSistema() {
 function faltaSistemaHtml() {
   const xs = faltaSistema();
   if (!xs.length) return '';
-  const ab = S.verFalta;
   return `<h2>Falta meter al sistema <span class="mut small">(${xs.length})</span></h2>
-    ${!ab ? `<div class="card sis"><div class="mut small">${xs.slice(0, 3).map(x => `${esc(x.titulo)}: falta ${x.faltan.map(f => f.txt).join(' y ')}`).join('<br>')}${xs.length > 3 ? `<br>y ${xs.length - 3} más…` : ''}</div>
-      <div class="acts"><button class="sm pri" data-acc="verfalta">Ver todo y escribir los números</button></div></div>`
-    : `${xs.map(x => `<div class="card sis"><div class="l1 row" style="justify-content:space-between"><b>${esc(x.titulo)}</b></div>
+    <p class="mut small">Toca una para escribir el número que dio el sistema.</p>
+    ${xs.map(x => { const ab = S.abre === `s${x.k}`; return `<article class="card sis job" data-abrirsis="${x.k}"><div class="l1"><b>${esc(x.titulo)}</b></div>
       <div class="mut small">${esc(x.sub)}</div>
       <div class="l3">${x.faltan.map(f => `<span class="tag w">Falta ${esc(f.txt)}</span>`).join('')}</div>
-      ${puede('facturar') ? x.faltan.map(f => f.campo === 'factura'
+      ${ab && puede('facturar') ? `<div class="det" data-stop>${x.faltan.map(f => f.campo === 'factura'
         ? (x.t.etapa === 'instalado' ? `<form class="paso" data-paso="facturar" data-id="${x.id}"><label>N° de factura<input name="factura_num" required autocomplete="off" placeholder="Ej: FE-1234"></label><button class="sm pri">Guardar (pasa a 75% facturado)</button></form>` : '')
-        : formSis(x.kind, x.id, f)).join('') : ''}</div>`).join('')}
-      <div class="acts"><button class="sm ghost" data-acc="verfalta">Ocultar</button></div>`}`;
+        : formSis(x.kind, x.id, f)).join('')}</div>` : ''}</article>`; }).join('')}`;
 }
 
 /* ---------- COMPRAS, VENTAS Y GASTOS ---------- */
@@ -397,7 +500,7 @@ function deudaMovTxt(m) {
   return '<span class="tag m">Sin deuda</span>';
 }
 function cardMov(m) {
-  const ab = S.abiertoMov === m.id, gasto = m.tipo === 'gasto';
+  const ab = S.abre === `m${m.id}`, gasto = m.tipo === 'gasto';
   const hist = S.datos.historial.filter(h => h.tabla === 'movimientos' && h.registro_id === m.id);
   const tr = m.trabajo_id && S.datos.trabajos.find(t => t.id === m.trabajo_id);
   return `<article class="card job" data-abrirmov="${m.id}">
@@ -438,9 +541,9 @@ function cardMov(m) {
 
 // Botones de arriba en Registrar: Instalación / Compra y venta / Gasto.
 function selectorRegistro() {
-  if (S.editando || S.editMov) return '';
+  if (S.editando || S.editMov || S.editEv) return '';
   const b = (v, t) => `<button type="button" class="chip" data-acc="regtipo" data-q="${v}" aria-pressed="${S.regTipo === v}">${t}</button>`;
-  return `<div class="tipos regtipo">${b('instalacion', '⚡ Instalación')}${b('venta', '📦 Compra y venta')}${b('gasto', '🧾 Gasto')}</div>`;
+  return `<div class="tipos regtipo">${b('instalacion', 'Proyecto')}${b('venta', 'Compra y venta')}${b('gasto', 'Gasto')}${b('evento', 'Evento')}</div>`;
 }
 const chipsCampo = (campo, opciones, sel, label) => `<input type="hidden" name="${campo}" value="${esc(sel)}"><div class="quien"><span class="mut small">${label}</span>${opciones.map(([q, t]) =>
   `<button type="button" class="chip" data-acc="elegir" data-campo="${campo}" data-q="${q}" aria-pressed="${q === sel}">${t || q}</button>`).join('')}</div>`;
@@ -543,6 +646,7 @@ function listaHist(hs) {
       const m = (S.datos.movimientos || []).find(x => x.id === h.registro_id);
       return m ? ` · ${esc(m.concepto)}` : '';
     }
+    if (h.tabla === 'eventos') { const e = (S.datos.eventos || []).find(x => x.id === h.registro_id); return e ? ` · ${esc(e.titulo)}` : ''; }
     if (h.tabla !== 'trabajos') return '';
     const t = S.datos.trabajos.find(x => x.id === h.registro_id);
     return t ? ` · ${esc(t.cliente)}` : ` · trabajo #${h.registro_id}`;
@@ -668,10 +772,11 @@ function formaHtml(forma = 'Banco', ref = '') {
 }
 
 function vForm() {
+  if (S.editEv || (!S.editando && !S.editMov && S.regTipo === 'evento')) return vFormEv();
   if (S.editMov || (!S.editando && S.regTipo !== 'instalacion')) return vFormMov();
   const t = S.editando || { fecha: hoy(), pagos: [{ monto: '', a: 'Daniel' }], saldo_cliente: 0 };
   const aprob = S.editando ? (t.etapa === 'aprobado' && !S.instalar) : S.etapaForm === 'aprobado';
-  const titulo = S.instalar ? `⚡ Ya se instaló: ${esc(t.cliente)}` : S.editando ? `Corregir: ${esc(t.cliente)}` : 'Registrar trabajo';
+  const titulo = S.instalar ? `⚡ Ya se instaló: ${esc(t.cliente)}` : S.editando ? `Corregir: ${esc(t.cliente)}` : 'Registrar proyecto';
   const pagos = (t.pagos?.length ? t.pagos : [{ monto: '', a: 'Daniel' }]);
   return `<div class="wrap"><h2>${titulo}</h2>${selectorRegistro()}
   <form id="ftrabajo">
@@ -758,35 +863,41 @@ function render() {
   const app = $('#app');
   S.sucio = false;
   if (!S.token) { app.innerHTML = vLogin(); return; }
-  const v = { tablero: vTablero, agenda: vAgenda, nuevo: vForm, cuadres: vCuadres, historial: vHistorial, usuarios: vUsuarios }[S.vista] || vTablero;
-  app.innerHTML = header() + v() + nav();
+  const v = { resumen: vResumen, proyectos: vProyectos, compras: vCompras, gastos: vGastos, eventos: vEventos, porcobrar: vPorCobrar, falta: vFalta, agenda: vAgenda, nuevo: vForm, cuadres: vCuadres, historial: vHistorial, usuarios: vUsuarios }[S.vista] || vResumen;
+  app.innerHTML = nav() + `<div class="main">${header()}${v()}</div>`;
   if (S.vista === 'nuevo') { actualizarCalc(); actualizarCalcMov(); }
 }
 
 /* ---------- EVENTOS ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-vista],[data-filtro],[data-acc],[data-abrir],[data-abrirmov]');
+  const el = e.target.closest('[data-vista],[data-filtro],[data-acc],[data-abrir],[data-abrirmov],[data-abrirev],[data-abrirsis]');
   if (!el) return;
   if (el.dataset.vista) {
-    if (el.dataset.vista === 'nuevo') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; }
+    if (el.dataset.vista === 'nuevo') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; S.editEv = null; }
+    S.menu = false;
     if (el.dataset.vista === 'usuarios') { S.usuarios = null; S.editUsuario = null; }
     S.vista = el.dataset.vista; render(); window.scrollTo(0, 0); return;
   }
   if (el.dataset.filtro) { S.filtro.modo = el.dataset.filtro; render(); return; }
+  if (el.dataset.abrirev || el.dataset.abrirsis) {
+    if (e.target.closest('[data-stop]')) return;
+    const k = el.dataset.abrirev ? `e${el.dataset.abrirev}` : `s${el.dataset.abrirsis}`; S.abre = S.abre === k ? null : k; render(); return;
+  }
   if (el.dataset.abrirmov) {
     if (e.target.closest('[data-stop]')) return;
-    const id = Number(el.dataset.abrirmov); S.abiertoMov = S.abiertoMov === id ? null : id; render(); return;
+    const k = `m${el.dataset.abrirmov}`; S.abre = S.abre === k ? null : k; render(); return;
   }
   if (el.dataset.abrir) {
     if (e.target.closest('[data-stop]')) return;
-    const id = Number(el.dataset.abrir); S.abierto = S.abierto === id ? null : id; render(); return;
+    const k = `t${el.dataset.abrir}`; S.abre = S.abre === k ? null : k; render(); return;
   }
   const acc = el.dataset.acc, id = Number(el.dataset.id);
   const t = S.datos?.trabajos.find(x => x.id === id);
   const mv = (S.datos?.movimientos || []).find(x => x.id === id);
   try {
     if (acc === 'regtipo') { S.regTipo = el.dataset.q; render(); return; }
-    if (acc === 'verfalta') { S.verFalta = !S.verFalta; render(); return; }
+    if (acc === 'abrirmenu') { S.menu = true; render(); return; }
+    if (acc === 'cerrarmenu') { S.menu = false; render(); return; }
     if (acc === 'cobrar') { S.cobrando = el.dataset.q; render(); return; }
     if (acc === 'nocobrar') { S.cobrando = null; render(); return; }
     if (acc === 'dias') { const f = el.closest('form'); f.credito_dias.value = el.dataset.q; S.sucio = true; }
@@ -798,6 +909,20 @@ document.addEventListener('click', async e => {
       if (cr) f.credito_dias.focus();
       S.sucio = true; actualizarCalcMov();
     }
+    if (acc === 'nuevoev') { S.editEv = null; S.editando = null; S.editMov = null; S.regTipo = 'evento'; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); return; }
+    if (acc === 'editarev') { S.editEv = structuredClone(S.datos.eventos.find(x => x.id === id)); S.editando = null; S.editMov = null; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); return; }
+    if (acc === 'borrarev') {
+      const ev = S.datos.eventos.find(x => x.id === id);
+      const motivo = prompt(`¿Borrar el evento "${ev.titulo}"? Escribe el motivo:`);
+      if (motivo === null) return;
+      await api(`/api/eventos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
+      S.abre = null; await cargar(); toast('Evento borrado.'); return;
+    }
+    if (acc === 'aevento') {
+      if (!confirm(`¿Pasar "${t.cliente}" a Eventos? Deja de ser un proyecto por hacer y sale en la Agenda como evento, sin plata.`)) return;
+      const r = await api('/api/eventos', { method: 'POST', body: { desde_trabajo: id } });
+      S.abre = `e${r.evento.id}`; S.vista = 'eventos'; await cargar(); toast('Listo: ahora es un evento.'); return;
+    }
     if (acc === 'copiarmov') { await navigator.clipboard.writeText(resumenMov(mv)); toast('Resumen copiado.'); }
     if (acc === 'wamov') window.open(`https://wa.me/?text=${encodeURIComponent(resumenMov(mv))}`, '_blank');
     if (acc === 'editarmov' || acc === 'vendermov') { S.editMov = structuredClone(mv); S.vender = acc === 'vendermov'; S.editando = null; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); }
@@ -805,7 +930,7 @@ document.addEventListener('click', async e => {
       const motivo = prompt(`¿Borrar "${mv.concepto}" (${pesos(mv.costo)})? Escribe el motivo:`);
       if (motivo === null) return;
       await api(`/api/movimientos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
-      S.abiertoMov = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
+      S.abre = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
     }
     if (acc === 'vendido') {
       const f = el.closest('form'), si = el.dataset.q === 'si';
@@ -841,7 +966,7 @@ document.addEventListener('click', async e => {
       const motivo = prompt(`¿Borrar el trabajo de ${t.cliente} (${pesos(t.valor_total)})? Escribe el motivo:`);
       if (motivo === null) return;
       await api(`/api/trabajos?id=${id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE' });
-      S.abierto = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
+      S.abre = null; await cargar(); toast(`Borrado por ${S.usuario.nombre}. ${saldoTxt()}`, 7000);
     }
     if (acc === 'borrarcuadre') {
       const motivo = prompt('¿Borrar este pago entre cuentas? Escribe el motivo:');
@@ -851,7 +976,7 @@ document.addEventListener('click', async e => {
     }
     if (acc === 'editarusuario') { S.editUsuario = S.usuarios.find(x => x.nombre === el.dataset.nombre); render(); window.scrollTo(0, 0); }
     if (acc === 'cancelarusuario') { S.editUsuario = null; render(); }
-    if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; S.vista = 'tablero'; render(); }
+    if (acc === 'cancelar') { S.editando = null; S.instalar = false; S.editMov = null; S.vender = false; S.editEv = null; S.vista = 'resumen'; render(); }
     if (acc === 'agregarpago') { $('#pagos').insertAdjacentHTML('beforeend', filaPago()); S.sucio = true; actualizarCalc(); }
     if (acc === 'forma') {
       const box = el.closest('.forma');
@@ -898,7 +1023,7 @@ document.addEventListener('click', async e => {
       const motivo = prompt(`¿Quitar el abono de ${pesos(p.monto)} a ${p.a}? Escribe el motivo:`);
       if (motivo === null) return;
       await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body: { accion: 'quitarabono', i: Number(el.dataset.i), motivo } });
-      S.abierto = id; await cargar(); toast('Abono quitado.');
+      S.abre = `t${id}`; await cargar(); toast('Abono quitado.');
     }
     if (acc === 'tipo') {
       const f = $('#ftrabajo'); f.tipo.value = el.dataset.q;
@@ -997,7 +1122,7 @@ document.addEventListener('submit', async e => {
       localStorage.setItem('cel', cel);
       S.token = r.token; S.usuario = r.usuario;
       localStorage.setItem('tok', r.token); localStorage.setItem('usr', JSON.stringify(r.usuario));
-      S.vista = 'tablero'; render(); cargar();
+      S.vista = 'resumen'; render(); cargar();
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
   if (f.id === 'ftrabajo') {
@@ -1012,13 +1137,13 @@ document.addEventListener('submit', async e => {
         await cargar();
         const cambios = r.cambios.map(c => `${c.campo}: ${c.antes} → ${c.despues}`).join('; ');
         toast(S.instalar ? `⚡ Quedó instalado (50%). ${saldoTxt()}` : r.cambios.length ? `Corregido por ${S.usuario.nombre}. ${cambios}. ${saldoTxt()}` : 'No hubo cambios.', 9000);
-        S.abierto = S.editando.id;
+        S.abre = `t${S.editando.id}`;
       } else {
         const r = await api('/api/trabajos', { method: 'POST', body: d });
-        await cargar(); S.abierto = r.trabajo.id;
+        await cargar(); S.abre = `t${r.trabajo.id}`;
         toast(d.etapa === 'aprobado' ? '🔋 Guardado en Por hacer (25%).' : `Trabajo guardado. ${saldoTxt()}`, 7000);
       }
-      S.editando = null; S.instalar = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
+      S.editando = null; S.instalar = false; S.vista = 'proyectos'; render(); window.scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
   if (f.id === 'fmov') {
@@ -1028,14 +1153,28 @@ document.addEventListener('submit', async e => {
       btn.disabled = true; err.textContent = '';
       if (S.editMov) {
         const r = await api(`/api/movimientos?id=${S.editMov.id}`, { method: 'PUT', body: d });
-        S.abiertoMov = S.editMov.id; await cargar();
+        S.abre = `m${S.editMov.id}`; await cargar();
         toast(r.cambios.length ? `${S.vender ? 'Venta guardada' : 'Corregido'}. ${saldoTxt()}` : 'No hubo cambios.', 7000);
       } else {
         const r = await api('/api/movimientos', { method: 'POST', body: d });
-        S.abiertoMov = r.movimiento.id; await cargar();
+        S.abre = `m${r.movimiento.id}`; await cargar();
         toast(`${d.tipo === 'gasto' ? 'Gasto' : 'Compra'} guardado. ${saldoTxt()}`, 7000);
       }
-      S.editMov = null; S.vender = false; S.vista = 'tablero'; render(); window.scrollTo(0, 0);
+      S.vista = d.tipo === 'gasto' ? 'gastos' : 'compras'; S.editMov = null; S.vender = false; render(); window.scrollTo(0, 0);
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  }
+  if (f.id === 'fev') {
+    const err = $('#everr'), d = { titulo: f.titulo.value, fecha: f.fecha.value, hora: f.hora.value, asistentes: f.asistentes.value, notas: f.notas.value };
+    try {
+      btn.disabled = true; err.textContent = '';
+      if (S.editEv) {
+        const r = await api(`/api/eventos?id=${S.editEv.id}`, { method: 'PUT', body: d });
+        S.abre = `e${S.editEv.id}`; toast(r.cambios.length ? 'Evento corregido.' : 'No hubo cambios.');
+      } else {
+        const r = await api('/api/eventos', { method: 'POST', body: d });
+        S.abre = `e${r.evento.id}`; toast('Evento guardado. Ya sale en la Agenda.');
+      }
+      S.editEv = null; S.vista = 'eventos'; await cargar(); window.scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   }
   if (f.classList.contains('fsis')) {
@@ -1066,7 +1205,7 @@ document.addEventListener('submit', async e => {
       for (const k of ['fecha', 'factura_num', 'num_compra_daniel', 'motivo', 'nota', 'a', 'forma', 'ref']) if (f.elements[k]) body[k] = f.elements[k].value;
       if (f.elements.monto) body.monto = digitos(f.elements.monto.value);
       await api(`/api/trabajos?id=${id}`, { method: 'PATCH', body });
-      S.abierto = id; await cargar();
+      S.abre = `t${id}`; await cargar();
       toast({ abono: 'Abono guardado.', reprogramar: 'Fecha cambiada. Queda guardado el motivo.', facturar: '🔋 Facturado (75%).', cargar: `🔋 Cargado al 100%. ${saldoTxt()}` }[paso], 7000);
     } catch (x) { toast(x.message); btn.disabled = false; }
   }
@@ -1082,7 +1221,7 @@ document.addEventListener('submit', async e => {
     try {
       btn.disabled = true;
       await api('/api/agenda', { method: 'POST', body: { accion: 'nota', trabajo_id: Number(f.dataset.id), nota: f.nota.value } });
-      S.abierto = Number(f.dataset.id); await cargar(); toast('📝 Nota guardada.');
+      S.abre = `t${f.dataset.id}`; await cargar(); toast('📝 Nota guardada.');
     } catch (x) { toast(x.message); btn.disabled = false; }
   }
   if (f.id === 'fusuario') {
