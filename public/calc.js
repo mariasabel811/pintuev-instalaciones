@@ -64,7 +64,9 @@ export function calcular(t) {
  * Venta: al que puso la plata de la compra se le devuelve el costo; de la ganancia,
  * a Daniel le toca lo que se escriba (util_daniel) y el resto es de Pintuley.
  * Gasto: el que lo pagó recupera la parte que no era suya (de: Pintuley, Daniel o Mitad).
- * m = { tipo, costo, puso, venta?, cobro?, util_daniel?, de? }
+ * La comisión (comision_deuda) es una deuda aparte de Daniel hacia otra persona; solo mueve el saldo
+ * con Daniel cuando la pagó Pintuley (comision_pagada_por).
+ * m = { tipo, costo, puso, venta?, cobro?, util_daniel?, de?, comision_deuda?, comision_pagada_por? }
  */
 export function calcularMov(m) {
   const n = v => Math.round(Number(v) || 0);
@@ -91,6 +93,8 @@ export function calcularMov(m) {
     const leToca = (lado(m.puso) === 'Daniel' ? costo : 0) + util_daniel;   // lo que es de Daniel
     const recibio = vendido && m.cobro && lado(m.cobro) === 'Daniel' ? venta : 0;      // lo que entró a Daniel
     neto = recibio - leToca;
+    // Comisión de la venta: si la pagó Pintuley en nombre de Daniel, Daniel le debe ese valor a Pintuley.
+    if (m.comision_pagada_por === 'Pintuley') neto += Math.max(n(m.comision_deuda), 0);
   }
   return {
     costo, utilidad, util_daniel, vendido, parte_gasto_daniel,
@@ -117,9 +121,19 @@ export function resumenMov(m) {
     `Compra: ${fechaCO(m.fecha)} · ${pesos(m.costo)}${m.proveedor ? ` · a ${m.proveedor}` : ''} · puso la plata: ${m.puso}`,
     m.venta ? `Venta: ${fechaCO(m.fecha_venta)} · ${pesos(m.venta)}${m.cliente ? ` · a ${m.cliente}` : ''}${m.credito_dias ? ` · crédito ${m.credito_dias} días` : ''} · ${m.cobro ? `recibió: ${m.cobro}${m.forma_pago ? ` por ${m.forma_pago.toLowerCase()}` : ''}${m.cobrado_en ? ` el ${fechaCO(m.cobrado_en)}` : ''}` : 'el cliente todavía no paga'}` : 'Venta: todavía sin vender',
     ...(m.venta ? [`Utilidad: ${pesos(m.utilidad)} (Pintuley ${pesos(m.utilidad - m.util_daniel)} · Daniel ${pesos(m.util_daniel)})`] : []),
+    ...(Number(m.comision_incluida) > 0 ? [comisionTxt(m)] : []),
     `Deuda: ${deuda}`,
     `Notas: ${m.notas || '—'}`,
   ].join('\n');
+}
+
+// "Comisión Estefanía $50.000: el costo la incluye, solo se debe si la vende ella" / "Daniel le debe..." / "pagada..."
+export function comisionTxt(m) {
+  const quien = m.comision_para || 'Estefanía', v = pesos(m.comision_incluida);
+  if (Number(m.comision_deuda) > 0) return m.comision_pagada_en
+    ? `Comisión ${quien} ${pesos(m.comision_deuda)}: pagada el ${fechaCO(m.comision_pagada_en)} por ${m.comision_pagada_por}`
+    : `Comisión ${quien} ${pesos(m.comision_deuda)}: Daniel se la debe (pendiente)`;
+  return `Comisión ${quien} ${v}: incluida en el costo, solo se debe si la vende ${quien}`;
 }
 
 // Sistema Pintuley: qué tan metido está en el sistema y qué números faltan.
@@ -229,4 +243,12 @@ export function grupoCompra(m, todas) {
   const vend = filas.filter(x => x.venta), sin = filas.filter(x => !x.venta);
   return { total: filas.reduce((s, x) => s + q(x), 0), vendidas: vend.reduce((s, x) => s + q(x), 0), quedan: sin.reduce((s, x) => s + q(x), 0),
     ventas: vend.length, costoQuedan: sin.reduce((s, x) => s + Number(x.costo), 0) };
+}
+
+// Comisiones por pagar: ventas marcadas como hechas por quien cobra comisión y todavía sin pagar.
+export function comisionesPendientes(movs) {
+  const xs = (movs || []).filter(m => m.tipo === 'venta' && Number(m.comision_deuda) > 0 && !m.comision_pagada_en);
+  const por = {};
+  for (const m of xs) por[m.comision_para || 'Estefanía'] = (por[m.comision_para || 'Estefanía'] || 0) + Number(m.comision_deuda);
+  return { filas: xs, total: xs.reduce((s, m) => s + Number(m.comision_deuda), 0), por };
 }

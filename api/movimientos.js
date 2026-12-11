@@ -7,11 +7,11 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const QUIEN = new Set(['Pintuley', 'David', 'Daniel']);
 const hoyCO = () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10);
 const CAMPOS = ['fecha', 'concepto', 'cantidad', 'proveedor', 'costo', 'puso', 'cliente', 'venta', 'fecha_venta', 'cobro', 'forma_pago', 'credito_dias', 'cobrado_en', 'util_daniel', 'utilidad',
-  'de', 'trabajo_id', 'daniel_debe', 'pintuley_debe', 'notas'];
+  'de', 'trabajo_id', 'comision_incluida', 'comision_deuda', 'comision_pagada_en', 'comision_pagada_por', 'daniel_debe', 'pintuley_debe', 'notas'];
 const ETIQ = { fecha: 'Fecha', concepto: 'Qué', cantidad: 'Cantidad', proveedor: 'Se le compró a', costo: 'Costo', puso: 'Puso la plata', cliente: 'Cliente',
   venta: 'Venta', fecha_venta: 'Fecha de venta', cobro: 'Recibió la venta', forma_pago: 'Forma de pago', credito_dias: 'Crédito (días)', cobrado_en: 'Pagó el cliente', util_daniel: 'Ganancia de Daniel', utilidad: 'Utilidad', de: 'El gasto es de',
-  trabajo_id: 'Instalación', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', notas: 'Notas' };
-const DINERO = new Set(['costo', 'venta', 'util_daniel', 'utilidad', 'daniel_debe', 'pintuley_debe']);
+  trabajo_id: 'Instalación', comision_incluida: 'Comisión incluida en el costo', comision_deuda: 'Comisión que Daniel debe', comision_pagada_en: 'Comisión pagada el', comision_pagada_por: 'Comisión pagada por', daniel_debe: 'Daniel debe', pintuley_debe: 'Pintuley debe', notas: 'Notas' };
+const DINERO = new Set(['costo', 'venta', 'util_daniel', 'utilidad', 'daniel_debe', 'pintuley_debe', 'comision_incluida', 'comision_deuda']);
 
 function armar(b, tipo, partir = true) {
   const txt = k => String(b[k] ?? '').trim();
@@ -29,7 +29,15 @@ function armar(b, tipo, partir = true) {
   if (vendido && partir && cant > 0 && cv > cant) errores.push(`Solo hay ${cant} para vender.`);
   const parte = vendido && partir && tipo === 'venta' ? partirCompra(b.costo, cant, cv) : null;
   const costoFila = parte ? parte.costoVendido : b.costo;
-  const c = calcularMov({ tipo, costo: costoFila, puso: b.puso, venta: vendido ? b.venta : null, cobro, credito_dias: credito, util_daniel: b.util_daniel, de: b.de });
+  // Comisión incluida en el costo: se reparte por unidad igual que el costo. Solo es deuda si la venta la hizo ella.
+  const comTotal = tipo === 'venta' ? Math.max(Math.round(Number(b.comision_incluida) || 0), 0) : 0;
+  const comParte = parte ? partirCompra(comTotal, cant, cv) : null;
+  const comFila = comParte ? comParte.costoVendido : comTotal;
+  if (comFila > Number(costoFila)) errores.push('La comisión no puede ser más que el costo.');
+  const comDeuda = vendido && comFila > 0 && b.comision_vendio ? comFila : 0;
+  const pagada = comDeuda > 0 && FECHA.test(txt('comision_pagada_en')) && ['Daniel', 'Pintuley'].includes(b.comision_pagada_por);
+  const c = calcularMov({ tipo, costo: costoFila, puso: b.puso, venta: vendido ? b.venta : null, cobro, credito_dias: credito, util_daniel: b.util_daniel, de: b.de,
+    comision_deuda: comDeuda, comision_pagada_por: pagada ? b.comision_pagada_por : null });
   errores.push(...c.errores);
   const fila = {
     tipo, fecha: txt('fecha'), concepto: txt('concepto'), costo: c.costo, puso: b.puso, notas: txt('notas') || null,
@@ -44,11 +52,15 @@ function armar(b, tipo, partir = true) {
     util_daniel: c.util_daniel, utilidad: c.utilidad,
     de: tipo === 'gasto' ? (['Pintuley', 'Daniel', 'Mitad'].includes(b.de) ? b.de : 'Pintuley') : null,
     trabajo_id: tipo === 'gasto' && Number(b.trabajo_id) > 0 ? Number(b.trabajo_id) : null,
+    comision_incluida: comFila, comision_para: comFila > 0 ? txt('comision_para') || 'Estefanía' : null, comision_deuda: comDeuda,
+    comision_pagada_en: pagada ? txt('comision_pagada_en') : null, comision_pagada_por: pagada ? b.comision_pagada_por : null,
   };
   let resto = null;
   if (parte) {
     const r = calcularMov({ tipo, costo: parte.costoResto, puso: b.puso });
+    const comResto = comTotal - comFila;
     resto = { tipo, fecha: fila.fecha, concepto: fila.concepto, cantidad: parte.resto, proveedor: fila.proveedor, costo: r.costo, puso: b.puso,
+      comision_incluida: comResto, comision_para: comResto > 0 ? fila.comision_para || txt('comision_para') || 'Estefanía' : null,
       daniel_debe: r.daniel_debe, pintuley_debe: r.pintuley_debe, notas: fila.notas };
   }
   return { fila, errores, resto };
@@ -85,7 +97,7 @@ export default conSesion(async (req, res, u) => {
 
   if (req.method === 'PUT') {
     // Solo se puede partir una compra que todavía no tiene venta.
-    const { fila, errores, resto } = armar(req.body || {}, antes.tipo, antes.tipo === 'venta' && !antes.venta);
+    const { fila, errores, resto } = armar({ ...(req.body || {}), comision_pagada_en: antes.comision_pagada_en, comision_pagada_por: antes.comision_pagada_por }, antes.tipo, antes.tipo === 'venta' && !antes.venta);
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
     const cambios = diff(antes, fila);
     if (!cambios.length) return responder(res, 200, { movimiento: antes, cambios });
@@ -108,12 +120,30 @@ export default conSesion(async (req, res, u) => {
     if (antes.tipo !== 'venta' || !antes.venta || antes.cobrado_en) return responder(res, 400, { error: 'Esa venta no tiene nada por cobrar.' });
     if (!QUIEN.has(req.body.a)) return responder(res, 400, { error: 'Toca a quién le entró la plata.' });
     if (!FECHA.test(String(req.body.fecha || ''))) return responder(res, 400, { error: 'Fecha inválida.' });
-    const { fila, errores } = armar({ ...antes, cobro: req.body.a, cobrado_en: req.body.fecha }, 'venta');
+    const { fila, errores } = armar({ ...antes, comision_vendio: antes.comision_deuda > 0, cobro: req.body.a, cobrado_en: req.body.fecha }, 'venta');
     if (errores.length) return responder(res, 400, { error: errores.join(' ') });
     const cambios = diff(antes, fila);
     const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
       body: { ...fila, actualizado_por: u.nombre, actualizado_en: new Date().toISOString() } });
     await log('movimientos', id, 'registró el pago del cliente', u.nombre, cambios, null);
+    return responder(res, 200, { movimiento: m });
+  }
+
+  // Comisión: se le pagó a quien la cobra (Daniel o Pintuley la pagó), o se deshace ese registro.
+  if (req.method === 'PATCH' && (req.body?.accion === 'comisionpago' || req.body?.accion === 'comisiondeshacer')) {
+    if (antes.tipo !== 'venta' || !(Number(antes.comision_deuda) > 0)) return responder(res, 400, { error: 'Esa venta no tiene comisión por pagar.' });
+    const deshacer = req.body.accion === 'comisiondeshacer';
+    if (!deshacer) {
+      if (antes.comision_pagada_en) return responder(res, 400, { error: 'Esa comisión ya está pagada.' });
+      if (!['Daniel', 'Pintuley'].includes(req.body.por)) return responder(res, 400, { error: 'Toca quién pagó la comisión.' });
+      if (!FECHA.test(String(req.body.fecha || ''))) return responder(res, 400, { error: 'Fecha inválida.' });
+    }
+    const { fila, errores } = armar({ ...antes, comision_vendio: true, comision_pagada_en: deshacer ? null : req.body.fecha, comision_pagada_por: deshacer ? null : req.body.por }, 'venta', false);
+    if (errores.length) return responder(res, 400, { error: errores.join(' ') });
+    const cambios = diff(antes, fila);
+    const [m] = await sb(`movimientos?id=eq.${id}`, { method: 'PATCH', prefer: 'return=representation',
+      body: { ...fila, actualizado_por: u.nombre, actualizado_en: new Date().toISOString() } });
+    await log('movimientos', id, deshacer ? 'deshizo el pago de la comisión' : `registró el pago de la comisión (${req.body.por})`, u.nombre, cambios, null);
     return responder(res, 200, { movimiento: m });
   }
 

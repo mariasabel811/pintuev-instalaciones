@@ -1,4 +1,4 @@
-import { calcular, calcularMov, partirCompra, grupoCompra, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
+import { calcular, calcularMov, partirCompra, grupoCompra, comisionesPendientes, comisionTxt, sumarDias, sistemaMov, sistemaTrabajo, pesos, fechaCO, resumen, resumenMov, pagoTxt, utilTxt } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -67,6 +67,7 @@ function cuentas() {
     tr, cu, mv, ventas, gastos, total: sum(tr, 'valor_total'),
     utilVentas: sum(ventas, 'utilidad') - sum(ventas, 'util_daniel'), totalGastos: sum(gastos, 'costo'),
     movDaniel: sum(mv, 'daniel_debe'), movPintuley: sum(mv, 'pintuley_debe'), utilidad: sum(tr, 'utilidad'), parte: sum(tr, 'parte_daniel'),
+    com: comisionesPendientes(mv),
     danielDebe, pintuleyDebe, pagoDaniel, pagoPintuley,
     neto: danielDebe - pintuleyDebe - pagoDaniel + pagoPintuley,
     porDefinir: tr.filter(t => t.deuda_tipo === 'por_definir'),
@@ -138,6 +139,7 @@ function vResumen() {
     <div class="big num ${k.neto < 0 ? 'neg' : ''}">${pesos(Math.abs(k.neto))}</div>
     <div class="dir">${quien}</div>
     <div class="sub">Daniel debe ${pesos(k.danielDebe)} · Pintuley debe ${pesos(k.pintuleyDebe)}${k.mv.length ? `<br>De eso, por compras y gastos: Daniel ${pesos(k.movDaniel)} · Pintuley ${pesos(k.movPintuley)}` : ''}
+    ${k.com.total ? `<br>Comisiones por pagar: ${Object.entries(k.com.por).map(([q, v]) => `Daniel le debe a ${esc(q)} ${pesos(v)}`).join(' · ')}` : ''}
     ${k.pagoDaniel || k.pagoPintuley ? `<br>Cuadres: Daniel pagó ${pesos(k.pagoDaniel)} · Pintuley pagó ${pesos(k.pagoPintuley)}` : ''}</div>
   </section>
   <div class="wrap">
@@ -537,7 +539,7 @@ function cardMov(m) {
   return `<article class="card job" data-abrirmov="${m.id}">
     <div class="l1"><div class="cli">${gasto ? '🧾' : '📦'} ${m.cantidad ? `${m.cantidad} ` : ''}${esc(m.concepto)}</div><div class="tot num">${pesos(gasto ? m.costo : m.venta || m.costo)}</div></div>
     <div class="l2">${fechaCO(m.fecha)} · ${gasto ? `Gasto · lo pagó ${esc(m.puso)}` : `Compra ${pesos(m.costo)}${m.proveedor ? ` a ${esc(m.proveedor)}` : ''}${m.venta ? ` · vendido a ${esc(m.cliente || '—')}` : ''}`}</div>
-    <div class="l3">${bateriaSis(m)}${gasto ? '' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : `<span class="tag w">${m.compra_grupo ? 'En inventario' : 'Sin vender'}</span>`}${deudaMovTxt(m)}</div>
+    <div class="l3">${bateriaSis(m)}${gasto ? '' : m.venta ? `<span class="tag ${m.utilidad >= 0 ? 'v' : 'w'}">Utilidad ${pesos(m.utilidad)}</span>` : `<span class="tag w">${m.compra_grupo ? 'En inventario' : 'Sin vender'}</span>`}${deudaMovTxt(m)}${Number(m.comision_deuda) > 0 ? `<span class="tag ${m.comision_pagada_en ? 'm' : 'w'}">Comisión ${esc(m.comision_para || 'Estefanía')} ${pesos(m.comision_deuda)}${m.comision_pagada_en ? ' pagada' : ' pendiente'}</span>` : ''}</div>
     ${ab ? `<div class="det" data-stop>
       <table>
         ${gasto ? `
@@ -548,6 +550,7 @@ function cardMov(m) {
         <tr><td>Compra</td><td>${pesos(m.costo)}${m.proveedor ? ` · a ${esc(m.proveedor)}` : ''}</td></tr>
         <tr><td>Puso la plata</td><td>${esc(m.puso)}</td></tr>
         ${gr ? `<tr><td>De la misma compra</td><td>${gr.total} en total · vendidas ${gr.vendidas} · quedan ${gr.quedan}${gr.quedan ? ` (${pesos(gr.costoQuedan)} al costo)` : ''}</td></tr>` : ''}
+        ${Number(m.comision_incluida) > 0 ? `<tr><td>Comisión</td><td>${esc(comisionTxt(m))}</td></tr>` : ''}
         <tr><td>Venta</td><td>${m.venta ? `${pesos(m.venta)} · ${fechaCO(m.fecha_venta)}${m.cliente ? ` · ${esc(m.cliente)}` : ''}` : 'Todavía sin vender'}</td></tr>
         ${m.venta ? `<tr><td>Recibió la plata</td><td>${esc(m.cobro)}${m.forma_pago ? ` · ${esc(m.forma_pago)}` : ''}</td></tr>
         <tr><td>Utilidad</td><td class="num">${pesos(m.utilidad)}</td></tr>
@@ -559,6 +562,9 @@ function cardMov(m) {
         <tr><td>Registró</td><td>${esc(m.creado_por)}${m.actualizado_por ? ` · último cambio: ${esc(m.actualizado_por)}` : ''}</td></tr>
       </table>
       ${puede('facturar') ? sistemaMov(m).faltan.map(f => formSis('m', m.id, f)).join('') : ''}
+      ${!gasto && Number(m.comision_deuda) > 0 && puede('registrar') ? (m.comision_pagada_en
+        ? `<div class="acts"><button class="sm ghost" data-acc="comdeshacer" data-id="${m.id}">Deshacer pago de comisión</button></div>`
+        : `<div class="acts"><button class="sm pri" data-acc="compagar" data-por="Daniel" data-id="${m.id}">Daniel pagó la comisión</button><button class="sm" data-acc="compagar" data-por="Pintuley" data-id="${m.id}">Pintuley la pagó por Daniel</button></div>`) : ''}
       <pre>${esc(resumenMov(m))}</pre>
       <div class="acts">
         <button class="sm" data-acc="copiarmov" data-id="${m.id}">Copiar resumen</button>
@@ -614,6 +620,12 @@ function vFormMov() {
     <label>¿Cuánto costó todo?<input name="costo" inputmode="numeric" data-dinero value="${fmtInput(m.costo)}" placeholder="$" required></label>
     ${chipsCampo('puso', QUIEN3, m.puso, '¿Quién puso la plata?')}
     <div class="mut small" id="ayudapuso" style="margin:-4px 0 12px"></div>
+    ${chipsCampo('comision_si', [['no', 'No'], ['si', 'Sí']], Number(m.comision_incluida) > 0 ? 'si' : 'no', '¿El costo incluye comisión para alguien?')}
+    <div id="seccioncom" ${Number(m.comision_incluida) > 0 ? '' : 'hidden'}>
+      <div class="grid2"><label>¿Para quién?<input name="comision_para" value="${esc(m.comision_para || 'Estefanía')}" autocomplete="off"></label>
+      <label>¿Cuánta comisión trae?<input name="comision_incluida" inputmode="numeric" data-dinero value="${fmtInput(m.comision_incluida)}" placeholder="$"></label></div>
+      <div class="mut small" style="margin:-4px 0 12px">Solo se le debe cuando se venda y marques que la venta la hizo ella.</div>
+    </div>
     <input type="hidden" name="vendido" value="${vendido ? 'si' : 'no'}">
     <div class="quien"><span class="mut small">¿Ya se vendió?</span>
       <button type="button" class="chip" data-acc="vendido" data-q="no" aria-pressed="${!vendido}">Todavía no</button>
@@ -631,6 +643,7 @@ function vFormMov() {
         <button type="button" class="chip" data-acc="formapago" data-q="credito" aria-pressed="${!!m.credito_dias}">Crédito</button></div>
       <label id="diascredito" ${m.credito_dias ? '' : 'hidden'}>¿A cuántos días?<input name="credito_dias" inputmode="numeric" value="${esc(m.credito_dias || '')}" placeholder="Ej: 30"></label>
       <div id="quiencobro" ${m.credito_dias && !m.cobrado_en ? 'hidden' : ''}>${chipsCampo('cobro', [['Daniel'], ['Pintuley'], ['David']], m.cobro || 'Pintuley', '¿A quién le entró la plata?')}</div>
+      <div id="comvendio" ${Number(m.comision_incluida) > 0 ? '' : 'hidden'}>${chipsCampo('comision_vendio', [['no', 'No'], ['si', 'Sí']], Number(m.comision_deuda) > 0 ? 'si' : 'no', '¿Esta venta la hizo quien cobra comisión?')}</div>
       <label>¿Cuánto de la ganancia le toca a Daniel?<input name="util_daniel" inputmode="numeric" data-dinero value="${fmtInput(m.util_daniel)}" placeholder="$0 (vacío = nada)"></label>
     </div>`}
     <div id="calcmov"></div>
@@ -652,13 +665,17 @@ function leerMov() {
     // A crédito, la plata se registra después con "Registrar pago" (salvo que ya se haya cobrado).
     forma_pago: vendido && v('formapago') && v('formapago') !== 'credito' ? v('formapago') : null,
     cobro: !vendido ? null : v('formapago') === 'credito' && !S.editMov?.cobrado_en ? null : v('cobro'),
-    cobrado_en: S.editMov?.cobrado_en || null, util_daniel: vendido ? digitos(v('util_daniel')) : 0, notas: v('notas'), motivo: v('motivo'),
+    cobrado_en: S.editMov?.cobrado_en || null, util_daniel: vendido ? digitos(v('util_daniel')) : 0,
+    comision_incluida: v('comision_si') === 'si' ? digitos(v('comision_incluida')) || 0 : 0, comision_para: v('comision_para').trim(), comision_vendio: vendido && v('comision_si') === 'si' && v('comision_vendio') === 'si', notas: v('notas'), motivo: v('motivo'),
   };
 }
 
 function actualizarCalcMov() {
   const f = $('#fmov'); if (!f) return;
   const d = leerMov(), gasto = d.tipo === 'gasto';
+  const conCom = f.elements.comision_si?.value === 'si';
+  if ($('#seccioncom')) $('#seccioncom').hidden = !conCom;
+  if ($('#comvendio')) $('#comvendio').hidden = !conCom;
   // Venta parcial: la utilidad se calcula solo con el costo de las unidades vendidas.
   const parte = d.venta && !gasto && !S.editMov?.venta ? partirCompra(d.costo, d.cantidad, d.cant_vendida) : null;
   const c = calcularMov(parte ? { ...d, costo: parte.costoVendido } : d);
@@ -677,6 +694,7 @@ function actualizarCalcMov() {
       <div><span>Para Pintuley</span><b class="num">${pesos(c.util_pintuley)}</b></div>
       <div><span>Para Daniel</span><b class="num">${pesos(c.util_daniel)}</b></div>` : '<div><span>Utilidad</span><b>Cuando se venda</b></div>'}
     <div><span>Deuda</span><b>${deuda}</b></div>
+    ${d.comision_vendio && d.comision_incluida ? `<div><span>Daniel le debe a ${esc(d.comision_para || 'Estefanía')}</span><b class="num">${pesos(parte ? partirCompra(d.comision_incluida, d.cantidad, d.cant_vendida).costoVendido : d.comision_incluida)}</b></div>` : ''}
     ${errores.length ? `<div style="color:var(--bad);font-size:13px;display:block">${esc(errores.join(' '))}</div>` : ''}</div>`;
 }
 
@@ -975,6 +993,17 @@ document.addEventListener('click', async e => {
     if (acc === 'copiarmov') { await navigator.clipboard.writeText(resumenMov(mv)); toast('Resumen copiado.'); }
     if (acc === 'wamov') window.open(`https://wa.me/?text=${encodeURIComponent(resumenMov(mv))}`, '_blank');
     if (acc === 'editarmov' || acc === 'vendermov') { S.editMov = structuredClone(mv); S.vender = acc === 'vendermov'; S.editando = null; S.vista = 'nuevo'; render(); window.scrollTo(0, 0); }
+    if (acc === 'compagar') {
+      const por = el.dataset.por;
+      if (!confirm(`¿Registrar que ${por} pagó ${pesos(mv.comision_deuda)} de comisión a ${mv.comision_para || 'Estefanía'}?${por === 'Pintuley' ? ' Daniel le queda debiendo ese valor a Pintuley.' : ''}`)) return;
+      await api(`/api/movimientos?id=${id}`, { method: 'PATCH', body: { accion: 'comisionpago', por, fecha: hoy() } });
+      S.abre = `m${id}`; await cargar(); toast(`Comisión pagada. ${saldoTxt()}`, 7000); return;
+    }
+    if (acc === 'comdeshacer') {
+      if (!confirm('¿Deshacer el pago de la comisión? Vuelve a quedar pendiente.')) return;
+      await api(`/api/movimientos?id=${id}`, { method: 'PATCH', body: { accion: 'comisiondeshacer' } });
+      S.abre = `m${id}`; await cargar(); toast(`Listo. ${saldoTxt()}`, 7000); return;
+    }
     if (acc === 'borrarmov') {
       const motivo = prompt(`¿Borrar "${mv.concepto}" (${pesos(mv.costo)})? Escribe el motivo:`);
       if (motivo === null) return;
